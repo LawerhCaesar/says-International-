@@ -19,10 +19,6 @@ const COURSE_CATALOGUE = ['Pure Mathematics', 'Physics', 'Literature in English'
 
 const blankResult = { subject: 'Pure Mathematics', score: 0, grade: '9', lecturer: '' };
 
-export function LecturerSchedule() {
-  return <PublishedTimetable />;
-}
-
 export const SCHOOL_CLASSES = [
   'Basic 1',
   'Basic 2',

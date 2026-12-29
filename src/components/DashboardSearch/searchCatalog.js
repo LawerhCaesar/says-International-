@@ -322,18 +322,6 @@ export const SEARCH_CATALOG = [
     keywords: ['assignments', 'homework', 'create assignment', 'tasks', 'classwork', 'homework submission', 'due date']
   },
   {
-    id: 'tea-timetable',
-    title: 'Teacher Schedule & Class Timetable',
-    portal: 'teacher',
-    portalLabel: 'Teacher Portal',
-    portalColor: '#1b4d3e',
-    nav: 'Schedule',
-    category: 'Staff',
-    icon: 'Calendar',
-    description: 'Check class teaching periods, subject periods, allocated room numbers, and weekly lesson schedule.',
-    keywords: ['timetable', 'schedule', 'teaching periods', 'class schedule', 'lesson timetable', 'periods']
-  },
-  {
     id: 'tea-messages',
     title: 'Parent & Staff Messages Hub',
     portal: 'teacher',
