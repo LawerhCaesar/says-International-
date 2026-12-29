@@ -1,4 +1,4 @@
-import { canonicalSchoolClass } from './classLabelMatch.js';
+import { canonicalSchoolClass, classLabelMatches } from './classLabelMatch.js';
 
 const key = (value) =>
   String(value ?? '')
@@ -85,7 +85,7 @@ const tests = ['arrival_test', 'class_test_1', 'class_test_2', 'class_test_3', '
 const marks = [...tests, 'class_score_converted', 'raw_exam_score', 'exam_score_converted', 'total_score'];
 const time = (row) => Date.parse(row.published_at || row.updated_at) || 0;
 
-function approvedRows(records, students, scope) {
+function approvedRows(records, students, scope, selected) {
   const roster = new Map(students.map((s) => [key(s.id ?? s.student_id), s]));
   const latest = new Map();
   for (const record of records) {
@@ -99,6 +99,7 @@ function approvedRows(records, students, scope) {
       continue;
     const id = key(record.student_id),
       student = roster.get(id);
+    if (selected && !selected.has(id)) continue;
     const entry = record.entry_key || record.score_sheet_id || record.id;
     if (!uuid(id) || !student || !entry || !key(record.subject))
       throw new Error(
@@ -201,6 +202,51 @@ export async function loadSubjectReport(request, scope, consolidated) {
       'score_sheets',
     ]).then((rows) => expandSheets(request, rows)),
   ]);
-  const rows = approvedRows([...results, ...sheets], students, params);
+  const selected = scope.student_ids && new Set(scope.student_ids.map(key));
+  if (selected) {
+    const enrolled = new Set(students.map((student) => key(student.id ?? student.student_id)));
+    if (!selected.size || [...selected].some((id) => !uuid(id) || !enrolled.has(id)))
+      throw new Error('Student selection is no longer valid. Reload the class register.');
+  }
+  const rows = approvedRows([...results, ...sheets], students, params, selected);
   return { ...(consolidated ? consolidate(rows) : { rows }), scope: params };
+}
+
+// Keep class and section together, even when two classes use the same section label.
+export function reportGroups(classes, sections) {
+  return classes.flatMap((class_level) => {
+    const selected = sections[class_level] || [];
+    return (selected.length ? selected : ['']).map((sub_class) => ({ class_level, sub_class }));
+  });
+}
+
+export async function loadReportRoster(request, { academic_year, term }, group) {
+  const { class_level, sub_class } = group;
+  const params = { academic_year, term, class_level, ...(sub_class ? { sub_class } : {}) };
+  const students = await readAll(request, '/students', params, ['students', 'items', 'results']);
+  const options = new Map();
+  for (const student of students) {
+    const id = key(student.id ?? student.student_id);
+    const section = student.sub_class || student.class_section || student.sub_class_level;
+    if (student.class_level && !classLabelMatches(student.class_level, class_level)) continue;
+    if (!uuid(id) || (sub_class && section && level(section) !== level(sub_class))) continue;
+    options.set(id, {
+      class_level, sub_class, id,
+      name: student.student_name || student.full_name || student.fullName || student.name || id,
+      code: student.student_code || student.studentId || student.student_id_code || '',
+      label: section || sub_class || class_level,
+    });
+  }
+  return [...options.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function loadReportBatch(request, scope, groups, consolidated, isCurrent = () => true) {
+  const reports = [];
+  // Limit parallel requests to the three sources for one group at a time.
+  for (const group of groups) {
+    if (!isCurrent()) return [];
+    const report = await loadSubjectReport(request, { ...scope, ...group }, consolidated);
+    reports.push(report);
+  }
+  return reports;
 }

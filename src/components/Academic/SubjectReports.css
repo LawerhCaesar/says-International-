@@ -99,3 +99,36 @@
     display: none !important;
   }
 }
+.subject-picker {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 10px;
+  color: #475569;
+  font-size: 13px;
+}
+.subject-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 6px;
+  max-height: 220px;
+  overflow: auto;
+}
+.subject-options label, .subject-picker input[type="search"] {
+  flex-direction: row;
+  align-items: center;
+  border: 1px solid #dce4e8;
+  border-radius: 8px;
+  padding: 10px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.subject-picker input[type="search"] { cursor: text; min-width: 0; }
+.subject-options input { accent-color: #047857; width: 16px; height: 16px; flex: none; }
+.subject-options label:has(:checked) { background: #ecfdf5; border-color: #059669; }
+.subject-options label > span { display: block; }
+.subject-options small { display: block; margin-top: 4px; font-weight: 400; }
+.subject-picker button { justify-self: start; }
+.subject-scroll .subject-sheet + .subject-sheet { border-top: 6px solid #e2e8f0; }
+@media print {
+  .subject-sheet + .subject-sheet { break-before: page; }
+}

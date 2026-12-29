@@ -4,7 +4,7 @@ import { request } from '../../services/api';
 import { usePortalData } from '../../data/PortalStore';
 import { CLASS_SUBCLASS_MAP, getCustomSubClassMap } from '../../data/classStructure';
 import { catalogNames } from '../../lib/catalogNames';
-import { loadSubjectReport } from '../../lib/subjectReports';
+import { loadReportBatch, loadReportRoster, reportGroups } from '../../lib/subjectReports';
 import { PrintDocument, printDocument } from '../Finance/AccountingUI';
 import SchoolPrintHeader from '../School/SchoolPrintHeader';
 import './SubjectReports.css';
@@ -60,7 +60,7 @@ function ReportSheet({ report, title, consolidated }) {
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={row.entry_key ?? row.subject}>
+            <tr key={row.student_id ?? row.subject}>
               {columns.map(([field]) => (
                 <td key={field}>{row[field] ?? '—'}</td>
               ))}
@@ -83,138 +83,239 @@ function ReportSheet({ report, title, consolidated }) {
   );
 }
 
+const toggle = (values, value) =>
+  values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
+
 export default function SubjectReports({ consolidated }) {
   const { academicSettings: settings = {}, results = [], classLevels = [], subjects = [] } = usePortalData();
-  const [selection, setSelection] = useState({ class_level: '', sub_class: '', subject: '' });
-  const [report, setReport] = useState(null),
-    [error, setError] = useState(''),
-    [busy, setBusy] = useState(false);
+  const [filters, setFilters] = useState({ subject: '' });
+  const scope = {
+    academic_year: settings.academicYear || settings.academic_year || '',
+    term: settings.academicTerm || settings.academic_term || '',
+    ...filters,
+  };
+  const [mode, setMode] = useState('Single class');
+  const [classes, setClasses] = useState([]);
+  const [sections, setSections] = useState({});
+  const [roster, setRoster] = useState(null);
+  const [selected, setSelected] = useState([]);
+  const [query, setQuery] = useState('');
+  const [reports, setReports] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const generation = useRef(0);
-  const year = settings.academicYear || settings.academic_year,
-    term = settings.academicTerm || settings.academic_term;
-  const scope = { academic_year: year || '', term: term || '', ...selection };
+  const individual = mode === 'Specific students';
   const title = consolidated ? 'Consolidated subject performance' : 'Subject assessment by term';
-  const sections = unique([
-    ...(CLASS_SUBCLASS_MAP[scope.class_level] || []),
-    ...(getCustomSubClassMap()[scope.class_level] || []),
-  ]);
+  const levels = unique(catalogNames(classLevels));
+  const custom = getCustomSubClassMap();
   const fields = [
-    [
-      'academic_year',
-      'Academic year',
-      unique([year, ...results.map((r) => r.year || r.academic_year)])
-        .sort()
-        .reverse(),
-    ],
-    ['term', 'Term', unique([term, 'Term 1', 'Term 2', 'Term 3', ...results.map((r) => r.term)])],
-    ['class_level', 'Class level', unique(catalogNames(classLevels))],
-    ['sub_class', 'Subclass', sections],
+    ['academic_year', 'Academic year', unique([settings.academicYear || settings.academic_year,
+      ...results.map((r) => r.year || r.academic_year)]).sort().reverse()],
+    ['term', 'Term', unique([settings.academicTerm || settings.academic_term, 'Term 1', 'Term 2',
+      'Term 3', ...results.map((r) => r.term)])],
   ];
   if (!consolidated) fields.push(['subject', 'Subject', unique(catalogNames(subjects))]);
-  function change(field, value) {
+
+  function reset(clearRoster = true) {
     generation.current++;
-    setSelection({ ...scope, [field]: value, ...(field === 'class_level' ? { sub_class: '' } : {}) });
-    setReport(null);
+    setReports(null);
     setBusy(false);
     setError('');
+    if (clearRoster) {
+      setRoster(null);
+      setSelected([]);
+      setQuery('');
+    }
   }
+
+  const students = roster?.flatMap((group) => group.students) || [];
+  const matches = students.filter(({ name, code, label, id }) =>
+    [name, code, label, id].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const loadingRoster = individual && !roster;
   async function submit(event) {
     event.preventDefault();
     const current = ++generation.current;
-    setSelection(scope);
+    const isCurrent = () => current === generation.current;
+    setFilters(scope);
     setBusy(true);
-    setReport(null);
+    setReports(null);
     setError('');
     try {
-      const result = await loadSubjectReport(request, scope, consolidated);
-      if (current === generation.current) setReport(result);
+      let groups = reportGroups(classes, sections);
+      if (loadingRoster) {
+        const loaded = [];
+        for (const group of groups) {
+          if (!isCurrent()) return;
+          loaded.push({ ...group, students: await loadReportRoster(request, scope, group) });
+        }
+        if (isCurrent()) setRoster(loaded);
+        return;
+      }
+      if (individual) {
+        groups = roster.map(({ students, ...group }) => ({
+          ...group,
+          student_ids: students.filter((s) => selected.includes(s)).map((s) => s.id),
+        })).filter((group) => group.student_ids.length);
+      }
+      const batch = await loadReportBatch(request, scope, groups, consolidated, isCurrent);
+      if (isCurrent()) setReports(batch);
     } catch (err) {
       const message = err.payload?.detail?.message || err.message;
-      if (current === generation.current)
-        setError((err.status ? 'HTTP ' + err.status + ' · ' : '') + message);
+      if (isCurrent()) setError((err.status ? 'HTTP ' + err.status + ' · ' : '') + message);
     } finally {
-      if (current === generation.current) setBusy(false);
+      if (isCurrent()) setBusy(false);
     }
   }
-  const content = report && <ReportSheet {...{ report, title, consolidated }} />;
+  const printable = reports?.filter((report) => report.rows.length) || [];
+  const count = printable.reduce((sum, report) => sum + report.rows.length, 0);
+  const missing = reports && individual
+    ? selected.filter((s) => !reports.some((report) =>
+        report.scope.class_level === s.class_level && (report.scope.sub_class || '') === s.sub_class &&
+        report.rows.some((row) => row.student_id.toLowerCase() === s.id)))
+        .map((s) => s.name + ' (' + s.label + ')')
+    : reports?.filter((report) => !report.rows.length).map(({ scope }) => scope.sub_class || scope.class_level);
+  const content = printable.map((report) => (
+    <ReportSheet key={JSON.stringify(report.scope)} {...{ report, title, consolidated }} />
+  ));
   return (
     <div className="assessment-report-dialog subject-dialog">
       <div className="assessment-report-intro">
-        <span className="assessment-report-icon">
-          <GraduationCap />
-        </span>
+        <span className="assessment-report-icon"><GraduationCap /></span>
         <div>
           <span className="assessment-report-eyebrow">ACADEMIC REPORTS</span>
           <h2>{title}</h2>
-          <p>
-            {consolidated
-              ? 'Compare approved final marks across subjects.'
-              : 'Review saved test and exam marks for one subject.'}
-          </p>
+          <p>{consolidated ? 'Compare approved final marks across subjects.'
+            : 'Review approved test and exam marks for one subject.'}</p>
         </div>
       </div>
       <form onSubmit={submit}>
         <fieldset className="assessment-report-fields">
           {fields.map(([field, label, options]) => (
-            <label key={field} className={field === 'subject' ? 'assessment-report-student' : ''}>
-              <span>
-                {label}
-                {field === 'sub_class' ? ' (optional)' : ''}
-              </span>
-              <select
-                aria-label={label}
-                value={scope[field]}
-                required={field !== 'sub_class'}
-                disabled={field === 'sub_class' && !sections.length}
-                onChange={(e) => change(field, e.target.value)}
-              >
-                <option value="">
-                  {field === 'sub_class' ? 'All subclasses' : 'Select ' + label.toLowerCase()}
-                </option>
-                {options.map((x) => (
-                  <option key={x}>{x}</option>
-                ))}
+            <label key={field}>
+              <span>{label}</span>
+              <select aria-label={label} value={scope[field]} required
+                onChange={(e) => {
+                  reset();
+                  setFilters({ ...scope, [field]: e.target.value });
+                }}>
+                <option value="">Select {label.toLowerCase()}</option>
+                {options.map((x) => <option key={x}>{x}</option>)}
               </select>
             </label>
           ))}
+          {!consolidated && (
+            <label>
+              <span>Generate report for</span>
+              <select value={mode} onChange={(e) => {
+                reset();
+                setMode(e.target.value);
+                setClasses([]);
+                setSections({});
+              }}>
+                <option>Single class</option>
+                <option>Multiple classes</option>
+                <option>Specific students</option>
+              </select>
+            </label>
+          )}
+          {mode === 'Single class' ? (
+            <label className="assessment-report-student">
+              <span>Class level</span>
+              <select required value={classes[0] || ''} onChange={(e) => {
+                reset();
+                setClasses(e.target.value ? [e.target.value] : []);
+                setSections({});
+              }}>
+                <option value="">Select class level</option>
+                {levels.map((item) => <option key={item}>{item}</option>)}
+              </select>
+            </label>
+          ) : (
+            <div className="subject-picker" role="group" aria-label="Classes">
+              <strong>Classes · {classes.length} selected</strong>
+              <div className="subject-options">
+                {levels.map((item) => (
+                  <label key={item}>
+                    <input type="checkbox" checked={classes.includes(item)} onChange={() => {
+                      reset();
+                      setClasses(toggle(classes, item));
+                      setSections({ ...sections, [item]: [] });
+                    }} />
+                    {item}
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+          {classes.map((item) => {
+            const options = unique([...(CLASS_SUBCLASS_MAP[item] || []), ...(custom[item] || [])]);
+            const chosen = sections[item] || [];
+            return options.length > 0 && (
+              <div className="subject-picker" role="group" aria-label={item + ' subclasses'} key={item}>
+                <strong>{item} · {chosen.length ? 'Selected subclasses' : 'All subclasses'}</strong>
+                <div className="subject-options">
+                  {options.map((section) => (
+                    <label key={section}>
+                      <input type="checkbox" checked={chosen.includes(section)} onChange={() => {
+                        reset();
+                        setSections({ ...sections, [item]: toggle(chosen, section) });
+                      }} />
+                      {section}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+          {individual && roster && (
+            <div className="subject-picker">
+              <strong>Students · {selected.length} selected</strong>
+              <input type="search" aria-label="Search students" placeholder="Search by name, ID or class"
+                value={query} onChange={(event) => setQuery(event.target.value)} />
+              <div className="subject-options">
+                {matches.map((student) => (
+                  <label key={JSON.stringify([student.class_level, student.sub_class, student.id])}>
+                    <input type="checkbox" checked={selected.includes(student)} onChange={() => {
+                      reset(false);
+                      setSelected(toggle(selected, student));
+                    }} />
+                    <span>{student.name}<small>{student.label} · {student.code || student.id}</small></span>
+                  </label>
+                ))}
+                {!matches.length && (students.length ? 'No matches.' : 'No students found for this period.')}
+              </div>
+              <button type="button" onClick={() => reset()}>Reset student selection</button>
+            </div>
+          )}
           <div className="assessment-report-actions">
             <span role="status">
-              {busy ? 'Loading approved results…' : 'Only approved results appear on reports.'}
+              {busy ? (loadingRoster ? 'Loading students…' : 'Loading approved results…')
+                : 'Only approved results appear on reports.'}
             </span>
-            <button className="assessment-preview-button" disabled={busy}>
+            <button className="assessment-preview-button"
+              disabled={busy || !classes.length || (individual && roster && !selected.length)}>
               <Search size={16} />
-              Preview report
+              {loadingRoster ? 'Load students' : 'Generate preview'}
             </button>
           </div>
         </fieldset>
       </form>
-      {error && (
-        <p className="assessment-report-error" role="alert">
-          {error}
+      {error && <p className="assessment-report-error" role="alert">{error}</p>}
+      {!!missing?.length && (
+        <p className="assessment-report-empty" role="status">
+          No approved assessments for {missing.join(', ')}.
         </p>
       )}
-      {report &&
-        (report.rows.length ? (
-          <>
-            <div className="assessment-report-result-toolbar">
-              <strong>
-                {report.rows.length} {consolidated ? 'subjects' : 'learners'}
-              </strong>
-              <button onClick={printDocument}>
-                <Printer size={16} />
-                Print / Save PDF
-              </button>
-            </div>
-            <div className="subject-scroll" tabIndex={0}>
-              {content}
-            </div>
-            <PrintDocument>{content}</PrintDocument>
-          </>
-        ) : (
-          <p className="assessment-report-empty" role="status">
-            No approved assessments match this selection.
-          </p>
-        ))}
+      {count > 0 && (
+        <>
+          <div className="assessment-report-result-toolbar">
+            <strong>{count} {consolidated ? 'subjects' : 'learners'}</strong>
+            <button onClick={printDocument}><Printer size={16} />Print / Save PDF</button>
+          </div>
+          <div className="subject-scroll" tabIndex={0}>{content}</div>
+          <PrintDocument>{content}</PrintDocument>
+        </>
+      )}
     </div>
   );
 }

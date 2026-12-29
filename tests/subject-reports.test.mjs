@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadSubjectReport } from '../src/lib/subjectReports.js';
+import { loadSubjectReport, loadReportBatch, loadReportRoster, reportGroups } from '../src/lib/subjectReports.js';
 const scope = { academic_year: '2026/2027', term: 'Term 1', class_level: 'KG 2', subject: 'Mathematics' };
 const a = {
   ...scope,
@@ -126,4 +126,63 @@ test('both sources and historical roster fail closed', async () => {
     loadSubjectReport(mock([a]), { ...scope, sub_class: 'Kindergarten 2A' }, false),
     /subclass/,
   );
+});
+
+test('batch keeps selected subclasses separate and supports a whole second class', async () => {
+  const groups = reportGroups(['KG 2', 'Basic 1'], { 'KG 2': ['KG 2A', 'KG 2B'] });
+  const calls = [];
+  const reports = await loadReportBatch(async (url) => {
+    const params = new URL(url, 'https://school.test').searchParams;
+    if (url.startsWith('/students?')) {
+      calls.push(params.get('sub_class') || params.get('class_level'));
+      assert.equal(params.has('subject'), false);
+      return { data: roster };
+    }
+    assert.equal(params.get('subject'), scope.subject);
+    assert.equal(params.get('academic_year'), scope.academic_year);
+    assert.equal(params.has('student_ids'), false);
+    return { data: url.startsWith('/results?') ? [{ ...a, ...Object.fromEntries(params) }] : [] };
+  }, scope, groups, false);
+  assert.deepEqual(calls, ['KG 2A', 'KG 2B', 'Basic 1']);
+  assert.deepEqual(reports.map((report) => report.rows.length), [1, 1, 1]);
+});
+
+test('specific students are scoped per class, keep zero, and exclude unselected or pending marks', async () => {
+  const reports = await loadReportBatch(mock([a, b, { ...a, class_level: 'Basic 1', status: 'Pending' }]),
+    scope, [
+      { class_level: 'KG 2', student_ids: [b.student_id] },
+      { class_level: 'Basic 1', student_ids: [a.student_id] },
+    ], false);
+  assert.deepEqual(reports[0].rows.map((r) => [r.student_name, r.total_score]), [['B', 0]]);
+  assert.deepEqual(reports[1].rows, []);
+  for (const student_ids of [[], ['invalid'], [a.student_id]]) {
+    await assert.rejects(loadSubjectReport(mock([b], [], [roster[1]]), { ...scope, student_ids }, false),
+      /selection is no longer valid/);
+  }
+});
+
+test('student picker reads all register pages and excludes unrelated classes and subclasses', async () => {
+  const students = await loadReportRoster(async (url) => {
+    assert.match(url, /^\/students\?/);
+    assert.match(url, /sub_class=KG\+2A/);
+    assert.doesNotMatch(url, /subject=/);
+    return { data: { total: 3, students: url.includes('page=2')
+      ? [{ ...roster[1], sub_class: 'Kindergarten 2A' }]
+      : [{ ...roster[0], sub_class: 'KG 2B' }, { ...roster[0], class_level: 'Basic 1' }] } };
+  }, scope, { class_level: 'KG 2', sub_class: 'KG 2A' });
+  assert.deepEqual(students.map((s) => s.name), ['B']);
+});
+
+test('failed or superseded batches never return partial reports', async () => {
+  const groups = reportGroups(['KG 2', 'Basic 1'], {});
+  await assert.rejects(loadReportBatch(async (url) => {
+    if (url.includes('Basic+1')) throw new Error('Unavailable');
+    return mock([a])(url);
+  }, scope, groups, false), /Unavailable/);
+  let current = true;
+  const cancelled = await loadReportBatch(async (url) => {
+    current = false;
+    return mock([a])(url);
+  }, scope, groups, false, () => current);
+  assert.deepEqual(cancelled, []);
 });
