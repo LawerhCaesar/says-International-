@@ -65,3 +65,6 @@
 .be-missing { padding:22px; margin:15px 0; border:1px solid #e4d7ef; border-radius:12px; background:#faf7fd; color:#635073; }
 .be-missing h3 { font-size:16px; margin:0 0 10px; color:#4a275f; }
 .be-missing p { font-size:12px; line-height:1.7; margin:8px 0; }
+.be-picker { display:flex; align-items:center; gap:12px; padding:12px 0; }
+.be-picker select { min-width:0; flex:1; background:white; color:#334155; border:1px solid #cbd5e1; padding:10px; border-radius:7px; }
+.be-picker button { color:#475569; background:transparent; border:0; cursor:pointer; }

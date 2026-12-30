@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser=await chromium.launch({executablePath:process.env.CHROME_EXECUTABLE});
 const page=await browser.newPage();
-const base='http://127.0.0.1:5184';
+const base=process.env.TEST_BASE_URL || 'http://127.0.0.1:5184';
 const settings={feeDueDate:'2027-01-15',academicYear:'2026/2027',academicTerm:'Term 1'};
 const head={id:randomUUID(),role:'head_admin'};
 const sub={id:randomUUID(),role:'sub_admin',full_name:'Synthetic Assistant',phone:'0241234567',
@@ -65,7 +65,7 @@ await page.route('**/*',async route=>{
     assert.ok(checks.some(q=>q.student_id===bill.student_id));
     status=201;
     json={id:randomUUID(),invoice_id:randomUUID(),total_billed:bill.total_payable};
-    fees.push({...bill,id:json.invoice_id,billed_amount:bill.total_payable,paid_amount:0,balance:bill.total_payable,version:1});
+    fees.push({...bill,class_section:undefined,id:json.invoice_id,billed_amount:bill.total_payable,paid_amount:0,balance:bill.total_payable,version:1});
   }
   await route.fulfill({json,status});
 });
@@ -134,6 +134,32 @@ try {
   await bulk.click();
   await page.getByText(/2 already billed/).first().waitFor();
   assert.deepEqual(fees.map(f=>f.student_id).sort(),students.slice(0,2).map(s=>s.id).sort());
+  await button('Edit saved bills').click();
+  await button(/Edit bill for/).first().click();
+  await button('Add optional fee').click();
+  const optional=page.getByLabel('Select optional fee');
+  await optional.waitFor();
+  assert.equal(await optional.locator('option').count(),2);
+  await button('Cancel').click();
+  const section=snapshot.feeSchedule['Basic 1A'];
+  section.optionalBills=[{id:'trip',details:'New trip',amount:65,enabled:false}];
+  section.baseBill.push({id:'lab',details:'New lab',amount:12});
+  snapshot.version++;
+  await button('Add optional fee').click();
+  await optional.waitFor();
+  assert.equal(await optional.locator('option').count(),2);
+  assert.match(await optional.innerText(),/New trip/);
+  await optional.selectOption('0');
+  assert.equal(await page.getByLabel('Item 2 amount').inputValue(),'65');
+  await button('Add optional fee').click();
+  await page.getByText(/No more saved optional fees/).waitFor();
+  await button('Add compulsory fee').click();
+  const compulsory=page.getByLabel('Select compulsory fee');
+  await compulsory.waitFor();
+  assert.equal(await compulsory.locator('option').count(),2);
+  assert.match(await compulsory.innerText(),/New lab/);
+  await compulsory.selectOption('0');
+  assert.equal(await page.getByLabel('Item 3 amount').inputValue(),'12');
   assert.deepEqual(errors,[]);
   console.log('PASS assignment, session reload, readiness, shared rates, section save, individual and bulk posting, duplicate prevention');
 } catch(e){
