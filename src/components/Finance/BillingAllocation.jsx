@@ -1,7 +1,7 @@
 import React, {useEffect,useState} from 'react';
 import {api, getAuthUser, request} from '../../services/api';
 import {readAll} from '../../lib/readAll';
-import {billingClass} from '../../lib/billingSetup';
+import {billingClass, allBillingClasses} from '../../lib/billingSetup';
 
 const activeSub = user => user?.role==='sub_admin' && user.is_active!==false && user.isActive!==false && !!user.id;
 const canAssign = () => ['admin','head_admin','super_admin','sims_admin'].includes(getAuthUser()?.role);
@@ -15,6 +15,7 @@ export default function BillingAllocation() {
   const [notice,setNotice]=useState('');
   const [revision,reload]=useState(0);
   const selected=users.find(u=>u.id===id);
+  const schoolWide=billingClass(selected)===allBillingClasses;
   useEffect(()=>{
     if (!canAssign()) return;
     let current=true;
@@ -29,7 +30,7 @@ export default function BillingAllocation() {
     return ()=>{current=false;};
   },[revision]);
   const save=async()=>{
-    if (!canAssign() || busy || !selected || !classes.includes(selection)) return;
+    if (schoolWide || !canAssign() || busy || !selected || !classes.includes(selection)) return;
     const path='/users/'+encodeURIComponent(id);
     const read=async()=>{
       const result=await request(path,{cache:'no-store'});
@@ -54,14 +55,15 @@ export default function BillingAllocation() {
   if (!canAssign()) return null;
   return <section className="billing-setup no-print" id="billing-allocation">
     <h3>Sub Admin billing class</h3>
-    <p>Assign one active class or section. A whole class includes all its sections.</p>
+    {schoolWide ? <p>All active Sub Admins have billing access from Creche through Basic 9 under the school policy.</p>
+      : <p>Select an account to check its billing access.</p>}
     <label>Sub Admin <select aria-label="Sub Admin" disabled={busy} value={id} onChange={e=>{setId(e.target.value);setSelection('');setNotice('');}}>
       <option value="">Choose Sub Admin</option>{users.map(u=><option key={u.id} value={u.id}>{u.fullName || u.full_name || u.username} · {u.username || u.email}</option>)}
     </select></label>
-    <label>Billing class <select aria-label="Billing class" disabled={!selected || busy} value={selection} onChange={e=>{setSelection(e.target.value);setNotice('');}}>
+    <label>Billing class <select aria-label="Billing class" disabled={schoolWide || !selected || busy} value={selection} onChange={e=>{setSelection(e.target.value);setNotice('');}}>
       <option value="">Choose class or section</option>{classes.map(name=><option key={name}>{name}</option>)}
     </select></label>
-    <button type="button" disabled={busy || !selection || selection===billingClass(selected)} onClick={save}>Save billing class</button>
+    <button type="button" disabled={schoolWide || busy || !selection || selection===billingClass(selected)} onClick={save}>Save billing class</button>
     <button type="button" disabled={busy} onClick={()=>reload(n=>n+1)}>Reload allocations</button>
     {selected && <p>Current billing class · {billingClass(selected) || 'Unassigned'}</p>}
     <p role="status">{busy?'Checking allocations…':notice || (!users.length?'No active Sub Admin accounts found.':'')}</p>

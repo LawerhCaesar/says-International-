@@ -36,3 +36,11 @@ test('single and bulk require a saved class, accounts, scope, period and catalog
     }
   }
 });
+
+test('all-class billing requires explicit server confirmation and stops at Basic 9',async()=>{
+  const {billingClass,allBillingClasses}=await import('../src/lib/billingSetup.js');
+  for(const main_class of ['',allBillingClasses]) assert.equal(billingClass({main_class}),'');
+  const permission=billingClass({role:'sub_admin',billing_all_classes:true});
+  for(const name of ['Creche','Nursery 2','KG 1B','Basic 1','Basic 9A'])assert.ok(coversClass(permission,name));
+  for(const name of ['Basic 10','SHS 1',''])assert.ok(!coversClass(permission,name));
+});

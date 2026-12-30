@@ -1,5 +1,5 @@
 import BillingAllocation from './BillingAllocation';
-import {learnerBillingClass, coversClass, postingProblem, savedRateSource} from '../../lib/billingSetup';
+import {allBillingClasses, learnerBillingClass, coversClass, postingProblem, savedRateSource} from '../../lib/billingSetup';
 import FeeTemplateSync, {useBillingSetup} from './FeeTemplateSync';
 import { savedBillItems } from '../../lib/savedBillItems';
 import { csvExport } from '../../lib/accountingRules';
@@ -836,6 +836,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
   // A delegated session starts on its verified class, including sections
   // that have no preset button (for example Kindergarten 1B).
   const assignment = delegated ? setup.allocation : undefined;
+  const schoolWide = assignment === allBillingClasses;
   const assignedCategory = GRADE_LEVEL_CATEGORIES.find(category =>
     assignment && category.subLevels.some(sub => canonicalClassBase(sub.id) === canonicalClassBase(assignment)));
   const assignedLevels = assignedCategory?.subLevels.filter(sub => coversClass(assignment, sub.id)) || [];
@@ -1165,7 +1166,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     setSelectedGradeCategory(categoryId);
     const cat = GRADE_LEVEL_CATEGORIES.find(c => c.id === categoryId);
     if (cat && cat.subLevels.length > 0) {
-      setSelectedSubLevel(delegated ? assignedLevels[0]?.id || assignment : cat.subLevels[0].id);
+      setSelectedSubLevel(delegated && !schoolWide ? assignedLevels[0]?.id || assignment : cat.subLevels[0].id);
     }
     if (preparingStudentBill) {
       setPreparingStudentBill(null);
@@ -1781,7 +1782,8 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
       {allocationOpen && !delegated && <BillingAllocation/>}
       {delegated && <div className="billing-setup no-print" id="billing-allocation">
         <strong>Billing allocation · {setup.allocation || 'Unassigned'}</strong>
-        <p>Head Admin can change the assignment under Official Fee Schedule → Sub Admin billing classes. Refresh billing setup after the change.</p>
+        {schoolWide ? <p>Choose a class or section below to post individual or class bills.</p>
+          : <p>Head Admin can change the assignment under Official Fee Schedule → Sub Admin billing classes. Refresh billing setup after the change.</p>}
       </div>}
 
       {/* ── TWO-TIERED CLASS & GRADE LEVEL HIERARCHY SELECTOR BAR ── */}
@@ -1808,7 +1810,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
                   <button
                     key={cat.id}
                     type="button"
-                    disabled={delegated && cat.id !== assignedCategory?.id}
+                    disabled={delegated && !schoolWide && cat.id !== assignedCategory?.id}
                     onClick={() => handleCategoryChange(cat.id)}
                     style={{
                       padding: '8px 16px',

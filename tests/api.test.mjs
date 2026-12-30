@@ -568,7 +568,8 @@ test('single then overlapping bulk uses saved item IDs, skips only duplicate inv
   assert.equal(reads,2);
   assert.equal(requests.length,4);
   for (const body of requests) {
-    assert.equal(body.class_level,'Basic 1A');
+    assert.equal(body.class_level,'Basic 1');
+    assert.equal(body.class_section,'A');
     assert.deepEqual(body.items_breakdown,items.map((item,i)=>({...item,is_optional:false,catalog_item_id:'fee'+i})));
     assert.deepEqual(body.optional_services,[]);
     assert.equal(body.total_payable,30.25);

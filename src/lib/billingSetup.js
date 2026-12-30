@@ -1,13 +1,20 @@
 import { billCatalogueClass, resolveBillCatalogue } from './billCatalogue.js';
 import { canonicalSchoolClass } from './classLabelMatch.js';
 
+export const allBillingClasses = 'All classes (Creche through Basic 9)';
+
+
 export function billingClass(user) {
-  return String(user?.main_class ?? user?.mainClass ?? '').trim();
+  const value = String(user?.main_class ?? user?.mainClass ?? '').trim();
+  if (user?.role === 'sub_admin' && user.billing_all_classes === true && user.is_active !== false) return allBillingClasses;
+  return value === allBillingClasses ? '' : value;
 }
 
 export function coversClass(allocation, className) {
   const allowed = canonicalSchoolClass(allocation).toLowerCase();
   const target = canonicalSchoolClass(className).toLowerCase();
+  if (allocation === allBillingClasses)
+    return /^(creche|nursery [12]|kindergarten [12]|basic [1-9])[a-z]?$/.test(target);
   return !!allowed && (allowed === target || target.replace(/(\d)[a-z]$/, '$1') === allowed);
 }
 

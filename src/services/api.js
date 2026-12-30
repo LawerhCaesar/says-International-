@@ -2393,7 +2393,8 @@ export const api = {
       student_id: studentId,
       academic_year: academicYear.slice(0, 50),
       term: normalizeBillTerm(bill.term),
-      class_level: bill.catalogueClass || classLevelForBillPost(bill.class_level || bill.classLevel),
+      class_level: bill.rosterLevel || classLevelForBillPost(bill.class_level || bill.classLevel),
+      ...(bill.rosterSection ? { class_section: bill.rosterSection } : {}),
       items_breakdown: items.map(({ details, amount, serviceId }) => ({
         details, amount, is_optional: false, ...(serviceId ? { catalog_item_id: serviceId } : {}),
       })),
@@ -2571,7 +2572,9 @@ export const api = {
           const response = await api.postStudentAcademicBill({
             student_id: studentId,
             class_level: student.level || student.classLevel || classLevel,
-            catalogueClass: catalogue?.key,
+            // A fee schedule may be named Basic 1A while the roster level is Basic 1.
+            rosterLevel: catalogue ? student.level || student.classLevel : undefined,
+            rosterSection: catalogue ? student.classSection || student.class_section || student.subClass : undefined,
             items: catalogue?.lines || sanitizedItems,
             total_amount: total,
             term: student.billingTerm || term,
@@ -2617,7 +2620,7 @@ export const api = {
           result.posted += 1;
           result.postedStudentKeys.push(value.studentKey);
           const savedBill = value.response?.bill || value.response?.data?.bill || value.response?.data || value.response;
-          const billId = savedBill?.fee_id || savedBill?.bill_id || savedBill?.id;
+          const billId = savedBill?.fee_id || savedBill?.invoice_id || savedBill?.bill_id || savedBill?.id;
           if (billId) result.billIds.push(billId);
         }
       } else {

@@ -27,7 +27,10 @@ await page.route('**/api/**',async route=>{
   if(path==='/users')json=[sub];
   if(path==='/users/me')json=sub;
   if(path==='/users/'+sub.id){
-    if(write && retainAllocation)Object.assign(sub,req.postDataJSON());
+    if(write && retainAllocation){
+      Object.assign(sub,req.postDataJSON());
+
+    }
     json={user:sub};
   }
   if(path==='/finance/fee-templates'){
@@ -42,6 +45,10 @@ await page.route('**/api/**',async route=>{
   if(path==='/finance/fees')json=fees;
   if(path==='/finance/bills/student' && req.method()==='POST'){
     const bill=req.postDataJSON();
+    const target=[learner,...additional].find(row=>row.id===bill.student_id);
+    assert.equal(bill.class_level,target.class_level);
+    assert.equal(bill.class_section,target.class_section);
+    assert.ok(req.headers()['idempotency-key']);
     invoices.push(bill);
     json={bill_id:randomUUID(),total_billed:bill.total_payable};
     fees.push({...bill,id:json.bill_id,billed_amount:bill.total_payable,paid_amount:0,balance:bill.total_payable});
@@ -138,6 +145,38 @@ try{
   assert.match((await notice).message(),/2 already billed/);
   assert.deepEqual(invoices.map(b=>b.student_id).sort(),[learner.id,additional[0].id].sort());
   assert.ok(invoices.every(b=>b.total_payable===321 && b.items_breakdown[0].catalog_item_id==='T'));
+  sub.billing_all_classes=true;
+  sub.main_class=null;
+  learner.class_level='Basic 1';
+  learner.class_section='Basic 1A';
+  learner.id=randomUUID();
+  learner.student_id_code='NEW-1';
+  additional=[{...learner,id:randomUUID(),student_id_code:'NEW-2',full_name:'Second learner'}];
+  await open('head_admin',randomUUID());
+  await button('Sub Admin billing classes').click();
+  await page.getByLabel('Sub Admin',{exact:true}).selectOption(sub.id);
+  assert.ok(await page.getByLabel('Billing class',{exact:true}).isDisabled());
+  await open('sub_admin',sub.id);
+  await page.getByText(/Assigned billing class · All classes/).waitFor();
+  await button(/Nursery \/ Creche/).first().click();
+  await button('Nursery 2').click();
+  await button(/Basic School/).first().click();
+  await button('Basic 9B').click();
+  await button('Basic 1A').click();
+  await button(/Single Student Bill/).click();
+  await page.locator('select').filter({hasText:'Choose Student to Bill'}).selectOption({index:1});
+  await single.click();
+  await button('Done / Dismiss').click();
+  assert.equal(invoices.length,3);
+  await button(/Entire Class Bill/).first().click();
+  await bulk.click();
+  await button('Done / Dismiss').click();
+  const duplicate=page.waitForEvent('dialog');
+  await bulk.click();
+  assert.match((await duplicate).message(),/2 already billed/);
+  assert.deepEqual(invoices.slice(2).map(b=>b.student_id).sort(),[learner.id,additional[0].id].sort());
+  await button(/Kindergarten/).first().click();
+  assert.equal(invoices.length,4);
   assert.deepEqual(errors,[]);
   console.log('PASS billing setup, PUT/readback, allocation, posting gates and refresh');
 } catch(e){
