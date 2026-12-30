@@ -33,7 +33,12 @@ async function session(view) {
       delete saved.scores;
       json = {data:{entry:saved}};
     }
-    if (path === '/results' && saved) json = [{...saved, status:'Class Score Recorded',has_exam_score:false}];
+    if (path === '/sims/score-sheets/score-1') json = {entry:saved};
+    if (path === '/sims/test-results/score-1/publish' && req.method()==='POST') {
+      saved={...saved,status:'Published',is_published:true};
+      json={status:'Published',score_sheet_id:saved.id};
+    }
+    if (path === '/results' && saved && !saved.is_published) json = [{...saved, status:'Class Score Recorded',has_exam_score:false}];
     if (path === '/sims/score-sheets' && saved) {
       const draft = {...saved,id:'draft',entry_key:'draft',student_id:'other',status:'Class Score Recorded',has_exam_score:false};
       json = {entries:second ? [{entry:saved}] : [draft],total_pages:2};
@@ -44,6 +49,12 @@ async function session(view) {
   return page;
 }
 try {
+  const admin = await session('admin-alerts');
+  await admin.evaluate(() => {
+    localStorage.setItem('says_admin_active_nav','Dashboard');
+    window.mountStore('head_admin',true,'reviewer');
+  });
+  await admin.getByRole('button',{name:'Approval notifications, 0 unread'}).waitFor();
   const teacher = await session('teacher-classes');
   await teacher.evaluate(() => {
     localStorage.setItem('says_teacher_active_nav','Score Sheet [Entry]');
@@ -65,16 +76,20 @@ try {
   assert.equal(writes[0].subject,'Mathematics');
   assert.equal(writes[0].scores[0].student_id,student.id);
   assert.equal(writes[0].scores[0].exam_score,84);
-  const admin = await session('score-admin');
-  await admin.evaluate(() => {
-    localStorage.setItem('says_admin_active_nav','Transcripts & Results');
-    window.mountStore('head_admin',true,'reviewer');
-  });
+  await admin.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await admin.getByRole('button',{name:'Approval notifications, 1 unread'}).click();
+  await admin.getByRole('button',{name:/Exam score awaiting approval.*Mathematics/}).click();
+  await admin.getByRole('button',{name:'Approval notifications, 0 unread'}).waitFor();
   await admin.getByRole('button',{name:'Refresh scores'}).click();
   const row = admin.getByRole('row').filter({hasText:'Mathematics'}).filter({hasText:'82%'});
   await row.getByRole('button',{name:/Approve Result/}).waitFor();
   assert.equal(await admin.getByRole('button',{name:/Approve Result/}).count(),1);
-  console.log('Registered KG 2B subject submitted and visible for admin approval');
+  await row.getByRole('button',{name:/Approve Result/}).click();
+  await admin.getByRole('button',{name:/Approve Result/}).waitFor({state:'detached'});
+  assert.equal(saved.status,'Published');
+  await admin.getByRole('button',{name:'Approval notifications, 0 unread'}).click();
+  await admin.getByText('No notifications yet').waitFor();
+  console.log('PASS: KG 2B submission alerted Head Admin, opened the board and cleared on approval');
 } catch (error) {
   for (const ctx of browser.contexts()) for (const page of ctx.pages()) console.error((await page.locator('body').innerText()).slice(-1300));
   throw error;

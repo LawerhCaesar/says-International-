@@ -1,3 +1,4 @@
+import { useScoreAlerts } from './useScoreAlerts';
 import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { GraduationCap, Users, BookOpen, LogOut, ShieldCheck, CreditCard, Bell, BellRing, X, CheckCheck, FileText, FileCheck } from 'lucide-react';
@@ -47,7 +48,7 @@ export default function Topbar({ activePortal, isAuthed, onSignOut, adminRole })
       : defaultUser.role);
   const userInitial = (userName.charAt(0) || (isSubAdmin ? 'S' : 'U')).toUpperCase();
 
-  // PV Notification Bell — shown on admin portal (strictly for Head Admin only, hidden for Sub Admin)
+  // Approval Notification Bell — shown on admin portal (strictly for Head Admin only, hidden for Sub Admin)
   const portalData = usePortalData();
   const pvNotifications = portalData?.pvNotifications || [];
   const markAllPVNotificationsRead = portalData?.markAllPVNotificationsRead;
@@ -56,7 +57,9 @@ export default function Topbar({ activePortal, isAuthed, onSignOut, adminRole })
 
   // Show bell on admin portal when authenticated ONLY if user is not a Sub-Admin
   const showBell = activePortal === 'admin' && isAuthed && currentAdminRole === 'head_admin';
-  const unreadCount = pvNotifications.filter(n => !n.read).length;
+  const { alerts, mark } = useScoreAlerts(portalData?.results, showBell && (authUser?.id || authUser?.user_id || 'head_admin'));
+  const unreadCount = pvNotifications.filter(n => !n.read).length + alerts.filter(item => !item.read).length;
+  const hasNotifications = alerts.length > 0 || pvNotifications.length > 0;
   const [showNotifPanel, setShowNotifPanel] = useState(false);
   const notifPanelRef = useRef(null);
 
@@ -145,13 +148,18 @@ export default function Topbar({ activePortal, isAuthed, onSignOut, adminRole })
               </div>
             </div>
 
-            {/* ── PV Notification Bell (Head Admin · Admin Portal only) ── */}
+            {/* ── Approval Notification Bell (Head Admin · Admin Portal only) ── */}
             {showBell && (
               <div ref={notifPanelRef} style={{ position: 'relative' }}>
                 <button
                   id="pv-notif-bell"
-                  onClick={() => setShowNotifPanel(v => !v)}
-                  title={unreadCount > 0 ? `${unreadCount} unread PV submission${unreadCount > 1 ? 's' : ''}` : 'PV Notifications'}
+                  aria-expanded={showNotifPanel}
+                  aria-label={`Approval notifications, ${unreadCount} unread`}
+                  onClick={() => {
+                    if (!showNotifPanel) portalData?.refreshBackendData?.();
+                    setShowNotifPanel(v => !v);
+                  }}
+                  title={unreadCount > 0 ? `${unreadCount} unread submission${unreadCount > 1 ? 's' : ''}` : 'Approval notifications'}
                   style={{
                     position: 'relative',
                     background: unreadCount > 0 ? '#7c3ac8' : '#f3e8ff',
@@ -180,7 +188,7 @@ export default function Topbar({ activePortal, isAuthed, onSignOut, adminRole })
                 {showNotifPanel && (
                   <div style={{
                     position: 'absolute', top: 'calc(100% + 10px)', right: 0,
-                    width: 340, maxHeight: 440, overflowY: 'auto',
+                    width: 'min(380px, 90vw)', maxHeight: 'min(480px, 75vh)', overflowY: 'auto',
                     background: '#fff', borderRadius: 16,
                     boxShadow: '0 16px 48px rgba(74,29,110,0.18), 0 2px 8px rgba(0,0,0,0.08)',
                     border: '1px solid #e9d5ff', zIndex: 99999,
@@ -196,7 +204,7 @@ export default function Topbar({ activePortal, isAuthed, onSignOut, adminRole })
                     }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <BellRing size={14} color="#fff" />
-                        <span style={{ color: '#fff', fontWeight: 800, fontSize: 13 }}>PV Submission Alerts</span>
+                        <span style={{ color: '#fff', fontWeight: 800, fontSize: 13 }}>Approvals</span>
                         {unreadCount > 0 && (
                           <span style={{ background: '#dc2626', color: '#fff', fontSize: 9, fontWeight: 900, borderRadius: 99, padding: '2px 7px' }}>
                             {unreadCount} NEW
@@ -204,14 +212,14 @@ export default function Topbar({ activePortal, isAuthed, onSignOut, adminRole })
                         )}
                       </div>
                       <div style={{ display: 'flex', gap: 6 }}>
-                        {pvNotifications.some(n => !n.read) && (
-                          <button onClick={() => markAllPVNotificationsRead && markAllPVNotificationsRead()}
+                        {unreadCount > 0 && (
+                          <button onClick={() => { mark(alerts); markAllPVNotificationsRead?.(); }}
                             style={{ background: 'rgba(255,255,255,0.15)', border: 'none', borderRadius: 6, padding: '3px 8px', cursor: 'pointer', color: '#fff', fontSize: 10, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 3 }}>
                             <CheckCheck size={11} /> All Read
                           </button>
                         )}
-                        {pvNotifications.length > 0 && (
-                          <button onClick={() => clearPVNotifications && clearPVNotifications()}
+                        {hasNotifications && (
+                          <button onClick={() => { mark(alerts, 'cleared'); clearPVNotifications?.(); }}
                             style={{ background: 'rgba(255,255,255,0.1)', border: 'none', borderRadius: 6, padding: '3px 8px', cursor: 'pointer', color: '#fca5a5', fontSize: 10, fontWeight: 700 }}>
                             Clear
                           </button>
@@ -224,11 +232,31 @@ export default function Topbar({ activePortal, isAuthed, onSignOut, adminRole })
                     </div>
 
                     {/* Items */}
-                    {pvNotifications.length === 0 ? (
+                    {(portalData?.syncErrors?.scoreSheetsRes || portalData?.syncErrors?.connection) &&
+                      <p role="alert" style={{padding:12}}>Score alerts may be out of date. Reopen to retry.</p>}
+                    {alerts.map(item => {
+                      const { score } = item;
+                      return <button type="button" key={item.key}
+                        onClick={() => {
+                          mark([item]);
+                          setShowNotifPanel(false);
+                          window.dispatchEvent(new CustomEvent('says_navigate', {
+                            detail: { portal: 'admin', nav: 'Transcripts & Results', scoreId: item.id }
+                          }));
+                        }}
+                        style={{display:'grid',gap:4,width:'100%',padding:'12px 16px',textAlign:'left',
+                          border:0,borderBottom:'1px solid #ede9fe',background:item.read?'white':'#f5f3ff',
+                          color:'#312e81',cursor:'pointer',fontSize:12,whiteSpace:'normal'}}>
+                        <strong>{!item.read && '● '}Exam score awaiting approval · {score.subject}</strong>
+                        <span>{[score.studentName || score.studentCode, score.subClass || score.classLevel, score.year, score.term].filter(Boolean).join(' · ')}</span>
+                        <span style={{color:'#6d28d9'}}>Review score →</span>
+                      </button>;
+                    })}
+                    {!hasNotifications ? (
                       <div style={{ padding: '32px 18px', textAlign: 'center', color: '#94a3b8', fontSize: 12 }}>
                         <Bell size={32} color="#c4b5fd" style={{ marginBottom: 10 }} />
                         <div style={{ fontWeight: 700, color: '#6b21a8', marginBottom: 4, fontSize: 13 }}>No notifications yet</div>
-                        <div>PV alerts appear here when Sub-Admin submits for approval.</div>
+                        <div>Submitted exam scores and payment vouchers appear here.</div>
                       </div>
                     ) : (
                       <div>

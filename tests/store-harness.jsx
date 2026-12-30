@@ -1,3 +1,5 @@
+import { MemoryRouter } from 'react-router-dom';
+import Topbar from '../src/components/Topbar/Topbar';
 import AdminPortal from '../src/portals/AdminPortal';
 import TeacherPortal from '../src/portals/TeacherPortal';
 import AssessmentReports from '../src/components/Academic/AssessmentReports';
@@ -28,6 +30,10 @@ function Probe() {
   const data = usePortalData();
   useEffect(() => { window.testStore = data; }, [data]);
   const view = new URLSearchParams(location.search).get('view');
+  if (view === 'admin-alerts') return <MemoryRouter>
+    <Topbar activePortal="admin" isAuthed adminRole={getAuthUser()?.role} />
+    <AdminPortal initialAdminRole={getAuthUser()?.role} />
+  </MemoryRouter>;
   if (view === 'payroll-admin' || view === 'score-admin') return <AdminPortal initialAdminRole={getAuthUser()?.role} />;
   if (view === 'class-terminal') return <AssessmentReports title="Print Class terminal report" />;
   if (view === 'individual-terminal') return <AssessmentReports title="Print Individual terminal report" />;

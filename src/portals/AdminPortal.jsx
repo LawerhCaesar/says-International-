@@ -161,6 +161,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
     applicationsTotal = null,
   } = usePortalData();
 
+  const [scoreTarget, setScoreTarget] = useState(null);
   const [activeNav, setActiveNavState] = useState(() => {
     return localStorage.getItem('says_admin_active_nav') || 'Dashboard';
   });
@@ -176,6 +177,11 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
     const handleNavEvent = (e) => {
       if (e.detail?.portal === 'admin' && e.detail?.nav) {
         setActiveNav(e.detail.nav);
+        if (e.detail.scoreId) {
+          setAcademicSimsModal(null);
+          setScoreTarget(e.detail.scoreId);
+          return;
+        }
         if (e.detail.tab) setAdminOnboardTab(e.detail.tab);
         if (e.detail.isCreatingApp !== undefined) setIsCreatingApp(e.detail.isCreatingApp);
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -266,6 +272,14 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
       return { ...result, lecturer: teacher?.name || teacher?.fullName || result.lecturer || result.instructor, studentName: student?.fullName || (result.studentName === 'N/A' ? '' : result.studentName), displayStudentId: student?.studentId || result.studentId };
     });
   }, [results, onboardedStudents, teacherDirectory]);
+
+  useEffect(() => {
+    if (!scoreTarget || activeNav !== 'Transcripts & Results') return;
+    const target = document.getElementById('score-review-' + scoreTarget) || document.getElementById('score-approval-board');
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView({block:'center'});
+    setScoreTarget(null);
+  }, [activeNav, scoreTarget]);
 
   const terminalReportNotices = useMemo(() => {
     return (messages || []).filter((m) => m.type === 'terminal-report' || String(m.subject || '') === 'Terminal Report is ready');
@@ -2759,7 +2773,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
               <div className="panel" style={{ marginBottom: 24, border: '2px solid #e9d5ff' }}>
                 <div className="panel__header" style={{ background: '#f3e8ff', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <h2 className="panel__title" style={{ color: '#4c1d95', display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <FileCheck size={18} /> Uploaded Scores — Approval Board
+                    <FileCheck size={18} /> <span id="score-approval-board" tabIndex={-1}>Uploaded Scores — Approval Board</span>
                   </h2>
                   <button className="academic-button" disabled={isRefreshingBackend} onClick={() => refreshBackendData()}>
                     Refresh scores
@@ -2792,7 +2806,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                           <td colSpan={9} style={{ color: '#94a3b8', fontWeight: 600 }}>No exam scores awaiting approval.</td>
                         </tr>
                       ) : examPendingResults.map((r) => (
-                        <tr key={r.id || `${r.studentId}-${r.subject}`} style={{ background: r.status === 'Declined' ? '#fff1f2' : r.status === 'Pending Approval' ? '#fffbeb' : 'transparent' }}>
+                        <tr id={'score-review-' + (r.backendId || r.id)} tabIndex={-1} key={r.id || `${r.studentId}-${r.subject}`} style={{ background: r.status === 'Declined' ? '#fff1f2' : r.status === 'Pending Approval' ? '#fffbeb' : 'transparent' }}>
                           <td>
                             <strong>{r.studentName || MISSING_SCORE}</strong>
                             <div style={{ fontSize: 11, color: '#64748b' }}>{r.displayStudentId || r.studentId || MISSING_SCORE} · {r.classLevel || ''} {r.subClass || ''}</div>

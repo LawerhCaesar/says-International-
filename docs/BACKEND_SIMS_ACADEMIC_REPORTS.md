@@ -4,7 +4,9 @@
 
 The backend handoff describes migration `e8c2d3e4f5a6` after `d7b1c2d3e4f5`. Confirm it and the authenticated session, enrolment, report and artifact endpoints on isolated staging. The frontend checkout does not contain those migrations. No production changes or historical backfills were made here.
 
-**Release gate** — Report decisions default to disabled. Set `VITE_TERMINAL_REPORT_DECISIONS=true` only in the isolated verification build until acceptance. Preview can materialize a draft. Browser fixtures alone do not authorize production enablement. Retire legacy score writes or enforce the same verified enrolment, registration and staff assignment checks on every alias, including requests omitting `submit_kind`. The frontend sends the raw POST contract for creates and edits. It cannot secure other clients.
+**Report decisions** are enabled in the frontend build configuration. Set `VITE_TERMINAL_REPORT_DECISIONS=false` and rebuild to disable them. A hosting environment override takes precedence. Approval and issuing a report to families remain separate actions. Verify the deployed API and canonical account roles before issuing real reports.
+
+The Head Admin bell reads pending exam scores from the same records as the approval board. It refreshes on focus, when opened and at the portal’s 30-second interval. Read and cleared alerts are session-local. Opening a score alert navigates to Transcripts & Results without approving it.
 
 Paths below are relative to the configured API base. Authenticate every request and enforce school, staff role, learner, teacher assignment and period access on the server. Never trust a role, name, total, assignment or approval supplied by the browser
 

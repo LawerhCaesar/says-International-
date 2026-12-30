@@ -14,7 +14,7 @@ let report={id:'r1',student_id:studentId,academic_year:'2026/2027',term:'Term 1'
  rows:[{subject:'Numeracy',class_score:40,exam_score:42,total:82,grade:'1',letter_grade:'A',remark:'Highly Proficient'}]};
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
 await page.route('**/api/**', async route=>{
- const req=route.request(),url=new URL(req.url()),path=url.pathname.replace('/api/v1','');let status=200,data=[];
+ const req=route.request(),url=new URL(req.url()),path=url.pathname.split('/api/v1').pop();let status=200,data=[];
  if(path==='/academic/terminal-reports/r1/artifact') {
    assert.equal(report.status,'issued');
    return route.fulfill({contentType:'application/pdf',body:'%PDF-1.4 synthetic fixture'});
@@ -84,7 +84,7 @@ try {
  await page.getByText('No approved reports match this class', {exact:false}).waitFor();
  assert.equal(await page.locator('.class-report-viewer .class-report-paper').count(),0);
  // Change actor and reload persisted sheets before approving.
- await page.evaluate(()=>window.mountStore('admin',true,'admin-test'));
+ await page.evaluate(()=>window.mountStore('head_admin',true,'admin-test',{canonical_role:'admin'}));
  await page.waitForFunction(()=>window.testStore?.results.some(r=>r.backendId==='score-1'));
  await page.evaluate(()=>window.testStore.approveResult('score-1'));
  await page.evaluate(()=>window.testStore.approveResult('score-2'));
@@ -124,7 +124,7 @@ try {
  await click('Submit report for review');
  await page.getByText(/submitted.*Version 2/).waitFor();
  await page.goto(harness+'class-terminal');
- await page.evaluate(()=>window.mountStore('admin',true,'admin-test'));
+ await page.evaluate(()=>window.mountStore('head_admin',true,'admin-test',{canonical_role:'admin'}));
  await page.getByLabel('Class level').selectOption({label:'Nursery 1'});
  await click('Preview report');
  await click('Preview full report');
