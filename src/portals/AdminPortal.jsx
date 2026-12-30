@@ -1,4 +1,5 @@
 import TermEnrolmentVerification from '../components/Academic/TermEnrolmentVerification';
+import { canonicalSchoolClass } from '../lib/classLabelMatch';
 import { canReviewEnrolments } from '../lib/enrolmentReview';
 import { canApproveScore } from '../lib/scoreScope';
 import Payroll from '../components/Payroll/Payroll';
@@ -170,6 +171,13 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
   const [reviewOpen,setReviewOpen] = useState(false);
   const [registerScope,setRegisterScope] = useState({academic_year:'',term:'',class_level:'',sub_class:''});
   const [scoreSearch, setScoreSearch] = useState('');
+  const [scoreClass, setScoreClass] = useState('');
+  const [scoreSubject, setScoreSubject] = useState('');
+  function clearScoreFilters() {
+    setScoreSearch('');
+    setScoreClass('');
+    setScoreSubject('');
+  }
   const [scoreOrder, setScoreOrder] = useState('asc');
   const [scoreTarget, setScoreTarget] = useState(null);
   const [activeNav, setActiveNavState] = useState(() => {
@@ -190,7 +198,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
         setActiveNav(e.detail.nav);
         if (e.detail.scoreId) {
           setAcademicSimsModal(null);
-          setScoreSearch('');
+          clearScoreFilters();
           setScoreTarget(e.detail.scoreId);
           return;
         }
@@ -292,21 +300,34 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
       const student = key ? (onboardedStudents || []).find(row => [row.id, row.studentId, row.studentUuid, row.student_uuid, row.student_code].filter(Boolean).some(value => String(value).trim().toLowerCase() === key)) : null;
       const authorKey = typeof result.teacherId === 'string' ? result.teacherId.toLowerCase().trim() : '';
       const teacher = authorKey ? (teacherDirectory || []).find(row => [row.id, row.userId, row.user_id, row.staffId, row.staffRecordId, row.email].filter(Boolean).some(value => String(value).toLowerCase().trim() === authorKey)) : null;
-      return { ...result, lecturer: teacher?.name || teacher?.fullName || result.lecturer || result.instructor, studentName: student?.fullName || (result.studentName === 'N/A' ? '' : result.studentName), displayStudentId: student?.studentId || result.studentId };
+      // Use the placement recorded on this score, even if the learner has since moved.
+      const level = canonicalSchoolClass(result.classLevel);
+      const section = canonicalSchoolClass(result.subClass);
+      const classLabel = !level || section.toLowerCase().startsWith(level.toLowerCase())
+        ? section : /^[a-z]$/i.test(section) ? canonicalSchoolClass(level + section) : [level, section].filter(Boolean).join(' ');
+      return { ...result, classLabel, lecturer: teacher?.name || teacher?.fullName || result.lecturer || result.instructor, studentName: student?.fullName || (result.studentName === 'N/A' ? '' : result.studentName), displayStudentId: student?.studentId || result.studentId };
     });
   }, [results, onboardedStudents, teacherDirectory]);
+
+  const scoreFilters = useMemo(() => {
+    const choices = field => [...new Set(examPendingResults.map(row => row[field]).filter(Boolean))]
+      .sort((a,b) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' }));
+    return { classes: choices('classLabel'), subjects: choices('subject') };
+  }, [examPendingResults]);
 
   const visibleScores = useMemo(() => {
     const terms = scoreSearch.toLowerCase().trim().split(/\s+/);
     const direction = scoreOrder === 'asc' ? 1 : -1;
     return examPendingResults.filter(row => {
+      if (scoreClass && row.classLabel !== scoreClass) return false;
+      if (scoreSubject && row.subject !== scoreSubject) return false;
       const student = [row.studentName, row.displayStudentId].join(' ').toLowerCase();
       return terms.every(term => student.includes(term));
     }).sort((a, b) => {
       if (!a.studentName || !b.studentName) return Number(!a.studentName) - Number(!b.studentName);
       return direction * a.studentName.localeCompare(b.studentName, 'en', { sensitivity: 'base' });
     });
-  }, [examPendingResults, scoreSearch, scoreOrder]);
+  }, [examPendingResults, scoreSearch, scoreOrder, scoreClass, scoreSubject]);
 
   useEffect(() => {
     if (!scoreTarget || activeNav !== 'Transcripts & Results') return;
@@ -2831,12 +2852,24 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                       value={scoreSearch} onChange={event => setScoreSearch(event.target.value)}
                       style={{ width: '100%', padding: '10px 12px 10px 36px', borderRadius: 8, border: '1px solid var(--gray-300)' }} />
                   </div>
+                  <select aria-label="Filter uploaded scores by class" value={scoreClass} onChange={event => setScoreClass(event.target.value)}
+                    style={{ padding: 10, borderRadius: 8, border: '1px solid var(--gray-300)' }}>
+                    <option value="">All classes</option>
+                    {scoreClass && !scoreFilters.classes.includes(scoreClass) && <option value={scoreClass}>{scoreClass}</option>}
+                    {scoreFilters.classes.map(name => <option key={name} value={name}>{name}</option>)}
+                  </select>
+                  <select aria-label="Filter uploaded scores by subject" value={scoreSubject} onChange={event => setScoreSubject(event.target.value)}
+                    style={{ padding: 10, borderRadius: 8, border: '1px solid var(--gray-300)' }}>
+                    <option value="">All subjects</option>
+                    {scoreSubject && !scoreFilters.subjects.includes(scoreSubject) && <option value={scoreSubject}>{scoreSubject}</option>}
+                    {scoreFilters.subjects.map(name => <option key={name} value={name}>{name}</option>)}
+                  </select>
                   <select aria-label="Sort uploaded scores by student name" value={scoreOrder} onChange={event => setScoreOrder(event.target.value)}
                     style={{ padding: 10, borderRadius: 8, border: '1px solid var(--gray-300)' }}>
                     <option value="asc">Student name A–Z</option>
                     <option value="desc">Student name Z–A</option>
                   </select>
-                  {scoreSearch && <button type="button" className="btn btn-outline-green" onClick={() => setScoreSearch('')}>Clear search</button>}
+                  {(scoreSearch || scoreClass || scoreSubject) && <button type="button" className="btn btn-outline-green" onClick={clearScoreFilters}>{scoreClass || scoreSubject ? 'Clear filters' : 'Clear search'}</button>}
                   <span role="status" style={{ fontSize: 13 }}>{visibleScores.length} of {examPendingResults.length} scores</span>
                 </div>
                 <div className="panel__body" style={{ padding: 0, overflowX: 'auto' }}>
@@ -2844,10 +2877,11 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                     <thead>
                       <tr>
                         <th>Student</th>
-                        <th>Course Title</th>
-                        <th>Lecturer / Author</th>
                         <th>Class</th>
-                        <th>Exam</th>
+                        <th>Subject</th>
+                        <th>Lecturer / Author</th>
+                        <th>Class score</th>
+                        <th>Exam score</th>
                         <th>Total</th>
                         <th>Grade</th>
                         <th>Approval Status</th>
@@ -2857,14 +2891,15 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                     <tbody>
                       {visibleScores.length === 0 ? (
                         <tr>
-                          <td colSpan={9} style={{ color: '#94a3b8', fontWeight: 600 }}>{examPendingResults.length ? 'No students match this search.' : 'No exam scores awaiting approval.'}</td>
+                          <td colSpan={10} style={{ color: '#94a3b8', fontWeight: 600 }}>{examPendingResults.length ? (scoreClass || scoreSubject ? 'No scores match these filters.' : 'No students match this search.') : 'No exam scores awaiting approval.'}</td>
                         </tr>
                       ) : visibleScores.map((r) => (
                         <tr id={'score-review-' + (r.backendId || r.id)} tabIndex={-1} key={r.id || `${r.studentId}-${r.subject}`} style={{ background: r.status === 'Declined' ? '#fff1f2' : r.status === 'Pending Approval' ? '#fffbeb' : 'transparent' }}>
                           <td>
                             <strong>{r.studentName || MISSING_SCORE}</strong>
-                            <div style={{ fontSize: 11, color: '#64748b' }}>{r.displayStudentId || r.studentId || MISSING_SCORE} · {r.classLevel || ''} {r.subClass || ''}</div>
+                            <div style={{ fontSize: 11, color: '#64748b' }}>{r.displayStudentId || r.studentId || MISSING_SCORE}</div>
                           </td>
+                          <td>{r.classLabel || MISSING_SCORE}</td>
                           <td><strong>{r.subject}</strong></td>
                           <td>{r.lecturer || r.instructor || MISSING_SCORE}</td>
                           <td><span style={{ fontWeight: 800 }}>{r.hasClassScore || Number(r.classScore) > 0 ? r.classScore : MISSING_SCORE}</span></td>

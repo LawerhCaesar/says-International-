@@ -54,7 +54,7 @@ async function session(view) {
     if (path === '/sims/score-sheets' && saved) {
       const draft = {...saved,id:'draft',entry_key:'draft',student_id:'other',status:'Class Score Recorded',has_exam_score:false};
       const declined = {...saved,id:'declined',entry_key:'declined',student_id:secondStudent.id,student_name:secondStudent.full_name,
-        status:'Declined',is_published:false,decline_note:'Correct marks',subject:'French'};
+        class_level:'Basic 6',sub_class:'Basic 6A',status:'Declined',is_published:false,decline_note:'Correct marks',subject:'French'};
       json = {entries:second ? [{entry:saved}] : [draft,declined],total_pages:2};
     }
     await route.fulfill({json});
@@ -138,6 +138,21 @@ try {
   assert.deepEqual(await names.allTextContents(), ['TEST LEARNER','ZED EXAMPLE']);
   await admin.getByLabel('Sort uploaded scores by student name').selectOption('desc');
   assert.deepEqual(await names.allTextContents(), ['ZED EXAMPLE','TEST LEARNER']);
+  const byClass = admin.getByLabel('Filter uploaded scores by class');
+  const bySubject = admin.getByLabel('Filter uploaded scores by subject');
+  assert.equal(await row.locator('td').nth(1).innerText(), student.sub_class);
+  assert.equal(await row.locator('td').nth(4).innerText(), '40');
+  await byClass.selectOption('Basic 6A');
+  await row.waitFor({state:'detached'});
+  assert.deepEqual(await names.allTextContents(), ['ZED EXAMPLE']);
+  await bySubject.selectOption('Mathematics');
+  await admin.getByText('No scores match these filters.').waitFor();
+  await byClass.selectOption('');
+  await row.waitFor();
+  assert.deepEqual(await names.allTextContents(), ['TEST LEARNER']);
+  await boardSearch.fill('zed');
+  assert.equal(await names.count(), 0);
+  await admin.getByRole('button',{name:'Clear filters'}).click();
   await boardSearch.fill('example zed');
   assert.deepEqual(await names.allTextContents(), ['ZED EXAMPLE']);
   await boardSearch.fill('missing');
