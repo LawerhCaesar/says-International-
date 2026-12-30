@@ -304,7 +304,7 @@ export function mapExamRegistration(raw, fallback = {}) {
     studentId,
     studentName: source.student_name || source.studentName || fallback.studentName || '',
     classLevel: source.class_level || source.classLevel || fallback.classLevel || '',
-    subClass: source.sub_class || source.subClass || source.class_section || source.section || fallback.subClass || fallback.classSection || '',
+    subClass: source.sub_class || source.sub_class_level || source.subClass || source.class_section || source.section || fallback.subClass || fallback.classSection || '',
     gender: source.gender || source.sex || fallback.gender || '',
     academicYear: source.academic_year || source.academicYear || fallback.academicYear || '',
     term: source.term || fallback.term || '',
@@ -542,7 +542,7 @@ function scoreSheetPayload(entry) {
     scores: [
       {
         student_id: entry.studentId || entry.student_id,
-        student_code: entry.studentId || entry.student_id,
+        student_code: entry.studentCode || undefined,
         student_name: entry.studentName || entry.student_name,
         sub_class: subCls,
         arrival_test: raw.marks[0],

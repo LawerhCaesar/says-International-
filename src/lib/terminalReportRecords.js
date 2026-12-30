@@ -49,7 +49,7 @@ export function terminalReportsFromRecords({ records, students, scope, settings 
       resumption_date:settings.resumptionDate, rows:[], summary:{}, teacher_comment:'', head_comment:'',
     });
     const report = reports.get(studentId);
-    const row = { subject:entry.subject, subject_code:raw.subject_code || null, class_score:number(entry.classScore), exam_score:number(entry.examScoreConverted), total:number(entry.score), grade:entry.grade, remark:entry.remarks };
+    const row = { subject:entry.subject, subject_code:raw.subject_code || null, class_score:number(entry.classScore), exam_score:number(entry.examScoreConverted), total:number(entry.score), grade:entry.grade, ...(entry.letterGrade ? {letter_grade:entry.letterGrade} : {}), remark:entry.remarks };
     // Never apply weights again to server-converted marks or invent a total.
     const existing = report.rows.findIndex(r=>key(r.subject)===key(row.subject));
     if (existing < 0) report.rows.push(row); else report.rows[existing]=row;

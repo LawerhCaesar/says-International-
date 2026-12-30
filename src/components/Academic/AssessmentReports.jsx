@@ -1,6 +1,8 @@
+import ReportDecision from './ReportDecision';
 import SubjectReports from './SubjectReports';
 import TerminalReportRemarks from './TerminalReportRemarks';
 import { mergeApprovedRemarks } from '../../lib/terminalReportRemarks';
+import { displayGrade } from '../../lib/schoolGrading';
 import React, { useEffect, useRef, useState } from 'react';
 import { CalendarDays, GraduationCap, BookOpen, Printer, Search } from 'lucide-react';
 import { api, getAuthUser } from '../../services/api';
@@ -73,7 +75,7 @@ function TerminalReports({ title }) {
       <div className="assessment-report-actions"><span>Only approved results appear on reports.</span><button className="assessment-preview-button" disabled={busy}><Search size={16}/>{busy?'Loading results…':'Preview report'}</button></div>
     </fieldset></form>
     {error && <p role="alert" className="assessment-report-error">{error}</p>}
-    {report ? <><div className="assessment-report-result-toolbar"><strong>{report.reports.length} report{report.reports.length===1?'':'s'} ready</strong><button disabled={!report.reports.length} onClick={printDocument}><Printer size={16}/> Print / Save PDF</button></div>{report.reports.length?content:<p className="assessment-report-empty">No approved assessments match this selection.</p>}{canReview && report.reports.some(item=>item.student_id) && <TerminalReportRemarks key={remarkPeriod} reports={report.reports.filter(item=>item.student_id)} scope={scope} canReview onRecords={onRemarkRecords} />}<PrintDocument>{content}</PrintDocument></> : !error && <div className="assessment-report-placeholder"><BookOpen size={28}/><strong>Your report preview will appear here</strong><span>Select your filters above to get started.</span></div>}
+    {report ? <><div className="assessment-report-result-toolbar"><strong>{report.reports.length} report{report.reports.length===1?'':'s'} ready</strong><button disabled={!report.reports.length} onClick={printDocument}><Printer size={16}/> Print / Save PDF</button></div>{report.reports.length?content:<p className="assessment-report-empty">No approved assessments match this selection.</p>}{canReview && report.reports.some(item=>item.student_id) && <TerminalReportRemarks key={remarkPeriod} reports={report.reports.filter(item=>item.student_id)} scope={scope} canReview onRecords={onRemarkRecords} />}{canReview && !scope.subject && <ReportDecision key={remarkPeriod} reports={report.reports.filter(item=>item.student_id)} scope={scope} reviewer />}<PrintDocument>{content}</PrintDocument></> : !error && <div className="assessment-report-placeholder"><BookOpen size={28}/><strong>Your report preview will appear here</strong><span>Select your filters above to get started.</span></div>}
   </div>;
 }
 
@@ -86,7 +88,7 @@ function TerminalSheet({ item, scope, title }) {
     ['Subjects', rows.length],
     ['Total marks', summary.total_score],
     ['Average', summary.average_score],
-    ['Overall grade', summary.grade],
+    ['Overall grade', displayGrade(summary.grade, summary.average_score, summary.letter_grade)],
   ].filter(([, value]) => value != null && value !== '');
   return (
     <section className="assessment-report-sheet" aria-label={title}>
@@ -115,7 +117,7 @@ function TerminalSheet({ item, scope, title }) {
                 <td>{displayMark(row.class_score)}</td>
                 <td>{displayMark(row.exam_score)}</td>
                 <td>{displayMark(row.total)}</td>
-                <td>{displayMark(row.grade)}</td>
+                <td>{displayGrade(row.grade, row.total, row.letter_grade)}</td>
                 <td>{row.remark || '—'}</td>
               </tr>
             ))}

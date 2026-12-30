@@ -1,4 +1,4 @@
-import { findScoreEntry, matchesScoreEntry, isPublished, canApproveScore, scoreSubjects } from '../lib/scoreScope.js';
+import { findScoreEntry, matchesScoreEntry, isPublished, canApproveScore, scoreSubjects, periodPlacement } from '../lib/scoreScope.js';
 import { classLabelMatches } from '../lib/classLabelMatch.js';
 import { savedBillItems } from '../lib/savedBillItems';
 import { saveReportRequest } from '../lib/reportRecords.js';
@@ -3440,7 +3440,8 @@ export function PortalDataProvider({ children, enabled = false }) {
       requireLiveDatabase('Saving this score sheet');
       if (!entry.studentId) throw new Error('Select a student before saving scores.');
       const rosterStudent = (dataRef.current.onboardedStudents || []).find(student => [student.id, student.studentId].some(id => id && String(id) === String(entry.studentId)));
-      entry = { ...entry, studentId: rosterStudent?.id || entry.studentId };
+      const studentId = rosterStudent?.studentUuid || rosterStudent?.id || entry.studentId;
+      entry = { ...entry, studentId, studentCode: rosterStudent?.studentId !== studentId ? rosterStudent?.studentId : undefined };
       const entryKey = scoreSheetEntryKey(entry);
       if (writeLocksRef.current.has(entryKey)) throw new Error('This score sheet is already being saved.');
       writeLocksRef.current.add(entryKey);
@@ -3458,6 +3459,10 @@ export function PortalDataProvider({ children, enabled = false }) {
           if (!scoreSubjects(current, user, entry, learner).includes(entry.subject)) {
             throw new Error('No active exam registration for this learner, subject and period. Check Exam Registration before saving.');
           }
+          const placement = periodPlacement(learner, current.examRegistrations, entry);
+          if (placement.section) {
+            entry = { ...entry, classLevel: placement.level, subClass: placement.section, subClassLevel: placement.section };
+          }
           const fresh = findScoreEntry(sheets, learner, entry);
           if (fresh && !isPublished(existing)) existing = fresh;
         }
@@ -3473,10 +3478,11 @@ export function PortalDataProvider({ children, enabled = false }) {
         const raw = existing?.backendId
           ? await api.updateScoreSheet(existing.backendId, payload)
           : await api.saveScoreSheet(payload);
-        const record = raw.entry || raw.data || raw;
+        const response = raw.data ?? raw;
+        const record = response.entry || response.sheet || response.score_sheet || response;
         const saved = mapScoreSheetEntry(record);
         if (!saved.id || !saved.studentId) throw new Error('The server did not return the saved score sheet. Refresh before retrying.');
-        if (![entry.studentId, rosterStudent?.studentId].filter(Boolean).some(id => String(saved.studentId) === String(id))) throw new Error('The server returned a different student record. Refresh before retrying.');
+        if (![entry.studentId, rosterStudent?.id, rosterStudent?.studentId].filter(Boolean).some(id => String(saved.studentId) === String(id))) throw new Error('The server returned a different student record. Refresh before retrying.');
         if (!matchesScoreEntry(saved, learner, entry) || (entry.submitKind === 'exam' && !canApproveScore(saved))) {
           throw new Error('The server did not confirm this score for the selected subject and period. Refresh before retrying.');
         }

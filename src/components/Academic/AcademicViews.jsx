@@ -3,7 +3,7 @@ import { scoreSubjects, isPublished, registeredForSubject } from '../../lib/scor
 import { teacherAssignedClasses, studentInAssignedClass } from '../../lib/teacherClassAssignments';
 import { reportClass } from '../../lib/terminalReportRecords';
 import ViewportModal from '../Modal/ViewportModal';
-import { SCHOOL_GRADING_BANDS, proficiencyGrade, proficiencyRemark } from '../../lib/schoolGrading';
+import { SCHOOL_GRADING_BANDS, displayGrade, proficiencyGrade, proficiencyRemark } from '../../lib/schoolGrading';
 import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { Download, Plus, Save, CheckCircle2 } from 'lucide-react';
 import { usePortalData, hasRecordedClassScore, hasRecordedExamScore, MISSING_SCORE, resultsForStudent } from '../../data/PortalStore';
@@ -148,7 +148,7 @@ export function LecturerGrades({ initialTarget, onOpenScoreSheet, assignedClasse
         classScore,
         examScore,
         totalScore,
-        grade: proficiencyGrade(totalScore),
+        grade: proficiencyGrade(totalScore), letterGrade: entry?.letterGrade,
         remarks: totalScore != null ? proficiencyRemark(totalScore) : (hasClass ? 'Class score recorded' : MISSING_SCORE),
         status: entry?.status || (hasScore ? 'Class Score Recorded' : 'Not Entered'),
         declineNote: entry?.declineNote,
@@ -611,7 +611,7 @@ export function LecturerGrades({ initialTarget, onOpenScoreSheet, assignedClasse
                           background: row.grade === '1' ? '#dcfce7' : (row.grade === '9' ? '#fee2e2' : '#f1f5f9'),
                           color: row.grade === '1' ? '#166534' : (row.grade === '9' ? '#dc2626' : '#334155')
                         }}>
-                          {row.grade}
+                          {displayGrade(row.grade, row.totalScore, row.letterGrade)}
                         </span>
                       </td>
 

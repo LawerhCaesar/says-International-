@@ -1,3 +1,4 @@
+import { displayGrade } from '../../lib/schoolGrading';
 import React, { useRef, useState } from 'react';
 import { GraduationCap, Printer, Search } from 'lucide-react';
 import { request } from '../../services/api';
@@ -15,21 +16,22 @@ const detail = {
   teacher_name: 'Teacher',
   category: 'Category',
   arrival_test: 'Arrival test',
-  class_test_1: 'Test 1',
-  class_test_2: 'Test 2',
-  class_test_3: 'Test 3',
+  class_test_1: 'First end-of-month test',
+  class_test_2: 'Mid-term test',
+  class_test_3: 'Second end-of-month test',
   class_test_total: 'Test total',
-  class_score_converted: 'Class points',
+  class_score_converted: 'Continuous assessment / 50',
   raw_exam_score: 'Raw exam',
-  exam_score_converted: 'Exam points',
-  total_score: 'Final',
+  exam_score_converted: 'Exam / 50',
+  total_score: 'Aggregate / 100',
   grade: 'Grade',
   remarks: 'Remarks',
 };
 const summary = {
   subject: 'Subject',
   count: 'Scored learners',
-  total: 'Total marks',
+  total: 'Aggregate obtained',
+  maximum: 'Maximum obtainable',
   average: 'Average',
   highest: 'Highest',
   lowest: 'Lowest',
@@ -62,7 +64,7 @@ function ReportSheet({ report, title, consolidated }) {
           {rows.map((row) => (
             <tr key={row.student_id ?? row.subject}>
               {columns.map(([field]) => (
-                <td key={field}>{row[field] ?? '—'}</td>
+                <td key={field}>{field === 'grade' ? displayGrade(row.grade, row.total_score, row.letter_grade) : row[field] ?? '—'}</td>
               ))}
             </tr>
           ))}
@@ -74,7 +76,7 @@ function ReportSheet({ report, title, consolidated }) {
                 Overall total
               </th>
               <td>{total}</td>
-              <td colSpan={3} />
+              <td colSpan={4} />
             </tr>
           </tfoot>
         )}
@@ -221,7 +223,7 @@ export default function SubjectReports({ consolidated }) {
           {mode === 'Single class' ? (
             <label className="assessment-report-student">
               <span>Class level</span>
-              <select required value={classes[0] || ''} onChange={(e) => {
+              <select aria-label="Class level" required value={classes[0] || ''} onChange={(e) => {
                 reset();
                 setClasses(e.target.value ? [e.target.value] : []);
                 setSections({});

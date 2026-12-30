@@ -76,3 +76,23 @@ export function scoreSubjects({subjects = [], teachingAssignments = [], examRegi
   return subjects.filter(name => (!restrict || assigned.includes(text(name)))
     && ((!teacher && !registrations.length) || registered.has(text(name))));
 }
+
+// A period registration can differ from the learner's current placement.
+export function periodPlacement(student, registrations, scope) {
+  const rows = registrations.filter(row => matchesRegistration(row, { ...scope, classLevel: '' }, student)
+    && (!scope.subject || row.subjects?.some(subject => text(subject) === text(scope.subject))));
+  const levels = new Set();
+  const sections = new Set();
+  for (const row of rows) {
+    const cls = reportClass(row.classLevel);
+    levels.add(cls.level);
+    for (const label of [cls.section, row.subClass].filter(Boolean)) {
+      const section = reportClass(/^[a-z]$/i.test(label) ? cls.level + label : label);
+      if (section.section && text(section.level) !== text(cls.level)) throw new Error('Registration class and subclass disagree. Check Exam Registration.');
+      sections.add(section.section || section.level);
+    }
+  }
+  if (levels.size > 1 || sections.size > 1)
+    throw new Error('Conflicting period registrations. Ask the administrator to verify enrolment.');
+  return { level: [...levels][0], section: [...sections][0] };
+}

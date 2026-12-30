@@ -212,7 +212,8 @@ export default function AcademicSettingsManager({ onClose, onSaved, inline = fal
 
           </select>
         </div>}
-        <table style={{width:'100%',borderCollapse:'collapse'}}><thead><tr><th>Minimum</th><th>Maximum</th><th>Grade</th><th>Remarks</th></tr></thead><tbody>{bands.map((band,index)=><tr key={index}>{['min','max','grade','remarks'].map(field=><td key={field} style={{padding:4}}><input aria-label={`Band ${index+1} ${field}`} type={field==='remarks'?'text':'number'} value={band[field]} disabled={saving} onChange={event=>{dirty.current=true;setBands(current=>current.map((row,position)=>position===index?{...row,[field]:event.target.value}:row));}} style={{width:'100%',minWidth:field==='remarks'?140:50,padding:8,boxSizing:'border-box'}} /></td>)}</tr>)}</tbody></table>
+        <p>Enter the school's approved letter equivalents for all nine bands. Leave every letter blank to use numerical grades only.</p>
+        <table style={{width:'100%',borderCollapse:'collapse'}}><thead><tr><th>Minimum</th><th>Maximum</th><th>Grade</th><th>Letter</th><th>Remarks</th></tr></thead><tbody>{bands.map((band,index)=><tr key={index}>{['min','max','grade','letter','remarks'].map(field=><td key={field} style={{padding:4}}><input aria-label={`Band ${index+1} ${field}`} type={['remarks','letter'].includes(field)?'text':'number'} value={band[field] ?? (field==='letter' ? band.letter_grade : '') ?? ''} disabled={saving} onChange={event=>{dirty.current=true;setBands(current=>current.map((row,position)=>position===index?{...row,[field]:event.target.value}:row));}} style={{width:'100%',minWidth:field==='remarks'?140:50,padding:8,boxSizing:'border-box'}} /></td>)}</tr>)}</tbody></table>
         {!gradingOnly && <>
         <p>Institution and campus names are shown for reference. They are not saved by academic settings.</p>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>

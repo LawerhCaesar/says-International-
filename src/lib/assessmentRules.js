@@ -54,6 +54,7 @@ export function normalizeAssessment(raw = {}) {
     examScoreConverted: hasExam ? (field('exam_score_converted', 'examScoreConverted') ?? score.exam_score ?? null) : null,
     score: total,
     grade: total!==null ? proficiencyGrade(total) : '',
+    letterGrade: field('letter_grade','letterGrade'),
     remarks: total!==null ? proficiencyRemark(total) : '',
     teacherNote: field('teacher_note', 'teacherNote') || '',
     declineNote: field('decline_note', 'declineNote') || field('rejection_reason', 'rejectionReason') || '',

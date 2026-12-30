@@ -548,7 +548,7 @@ export default function TeacherPortal() {
               <div className="page-header">
                 <h1 className="page-header__title">SIMS Score Sheet [Entry] 📝</h1>
                 <p className="page-header__subtitle">
-                  Enter student progressive evaluation scores for arrival test, class tests (1, 2, 3), and end-of-term examinations. Converts continuous assessment and exams to 50% weighting each.
+                  Enter student progressive evaluation scores for the arrival test, both end-of-month tests, the mid-term test and the end-of-term exam. Converts continuous assessment and exams to 50% weighting each.
                 </p>
               </div>
               <ScoreSheetEntryForm

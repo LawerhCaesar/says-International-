@@ -13,6 +13,9 @@ let activeBands = SCHOOL_GRADING_BANDS;
 export function validateGradingBands(bands) {
   if (!Array.isArray(bands) || bands.length !== 9) throw new Error('Enter all nine grading bands.');
   const ordered = [...bands].sort((left, right) => Number(left.min) - Number(right.min));
+  const letters = ordered.map(band => String(band.letter ?? band.letter_grade ?? '').trim());
+  if (letters.some(Boolean) && letters.some(letter => !/^[A-Z][+-]?$/i.test(letter)))
+    throw new Error('Enter an approved letter grade for all nine bands or leave all letters blank.');
   const grades = new Set();
   ordered.forEach((band,index) => {
     if (![band.min,band.max].every(value => value !== '' && Number.isInteger(Number(value))) || Number(band.min) < 0 || Number(band.max) > 100 || Number(band.min) > Number(band.max) || !/^[1-9]$/.test(String(band.grade)) || !String(band.remarks || '').trim()) throw new Error('Use whole-number ranges from 0 to 100, grades 1–9 and nonempty remarks.');
@@ -20,7 +23,7 @@ export function validateGradingBands(bands) {
     grades.add(String(band.grade));
   });
   if (Number(ordered.at(-1).max) !== 100 || grades.size !== 9) throw new Error('Cover all marks through 100 and use each grade 1–9 once.');
-  return [...bands].map(band=>({...band,min:Number(band.min),max:Number(band.max),grade:String(band.grade),remarks:band.remarks.trim()})).sort((left,right)=>right.min-left.min);
+  return [...bands].map(band=>({...band,letter:String(band.letter ?? band.letter_grade ?? '').trim().toUpperCase(),min:Number(band.min),max:Number(band.max),grade:String(band.grade),remarks:band.remarks.trim()})).sort((left,right)=>right.min-left.min);
 }
 export function configureGradingBands(bands) {
   try { activeBands = validateGradingBands(bands); } catch { activeBands = SCHOOL_GRADING_BANDS; }
@@ -36,4 +39,14 @@ export function proficiencyGrade(score) {
   const value = Number(score);
   if (!Number.isFinite(value) || value < 0 || value > 100) return 'N/A';
   return activeBands.find(band => value >= band.min)?.grade || 'N/A';
+}
+
+// Letter equivalents must come from the school's approved scale or saved report.
+export function displayGrade(grade, score, savedLetter) {
+  const numeric = /^[1-9]$/.test(String(grade)) ? String(grade) : proficiencyGrade(score);
+  const explicitLetter = /^[a-z][+-]?$/i.test(String(grade)) ? String(grade) : '';
+  const band = activeBands.find(item => String(item.grade) === numeric);
+  const letter = savedLetter || explicitLetter || band?.letter || band?.letter_grade;
+  if (numeric === 'N/A') return letter || numeric;
+  return letter ? numeric + ' / ' + letter : numeric;
 }

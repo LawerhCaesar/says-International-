@@ -180,7 +180,8 @@ function consolidate(records) {
   });
   for (const row of rows) {
     row.total = Number(row.total.toFixed(10));
-    row.average = format.format(row.total / row.count);
+    row.maximum = row.count * 100;
+    row.average = format.format(row.total / row.count) + '%';
   }
   return { rows, total: Number(rows.reduce((sum, r) => sum + r.total, 0).toFixed(10)) };
 }

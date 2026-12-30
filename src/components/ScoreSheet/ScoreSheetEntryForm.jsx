@@ -1,8 +1,9 @@
+import { studentInAssignedClass } from '../../lib/teacherClassAssignments';
 import { examClasses } from '../../lib/examClasses';
-import { findScoreEntry, isPublished, scoreSubjects } from '../../lib/scoreScope';
+import { findScoreEntry, isPublished, scoreSubjects, periodPlacement } from '../../lib/scoreScope';
 import { canonicalSchoolClass } from '../../lib/classLabelMatch';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { proficiencyGrade, proficiencyRemark } from '../../lib/schoolGrading';
+import { displayGrade, proficiencyGrade, proficiencyRemark } from '../../lib/schoolGrading';
 import { usePortalData } from '../../data/PortalStore';
 import { getUserFullName, getAuthUser } from '../../services/api';
 import { getMappedSubClasses, isLegacySectionLabel, normalizeSubClass } from '../../data/classStructure';
@@ -15,7 +16,7 @@ const CLASS_TEST_TOTAL_MAX = CLASS_TEST_MAX * CLASS_TEST_COUNT;
 
 
 function detectStudentClassAndSub(student) {
-  if (!student) return { classLevel: 'Basic 1', subClassLevel: 'Basic 1A' };
+  if (!student) return { classLevel: 'Basic 1', subClassLevel: '' };
   let level = (student.level || student.classLevel || student.class || '').trim();
   let sub = (student.classSection || student.subClass || student.stream || student.section || '').trim();
 
@@ -32,10 +33,6 @@ function detectStudentClassAndSub(student) {
   if (level.toUpperCase() === 'JHS 3') level = 'Basic 9';
 
   if (!level) level = 'Basic 1';
-  if (!sub) {
-    const mapped = getMappedSubClasses(level);
-    sub = (mapped && mapped.length > 0) ? mapped[0] : `${level}A`;
-  }
   return { classLevel: level, subClassLevel: sub };
 }
 
@@ -102,7 +99,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
 
   const [selectedStudent, setSelectedStudent] = useState(initialStudent);
   const [cls, setCls] = useState(canonicalSchoolClass(initialDetected.classLevel || 'Basic 1'));
-  const [subClass, setSubClass] = useState(normalizeSubClass(initialDetected.classLevel || 'Basic 1', initialDetected.subClassLevel || 'A'));
+  const [subClass, setSubClass] = useState(initialDetected.subClassLevel ? normalizeSubClass(initialDetected.classLevel, initialDetected.subClassLevel) : '');
   const [customSubClasses, setCustomSubClasses] = useState([]);
 
   const appliedTarget = useRef(null);
@@ -144,24 +141,43 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
   const [teacherNote, setTeacherNote] = useState('');
   const [savedAt, setSavedAt] = useState('');
 
-  const { levels, sections } = examClasses(assignedClasses, students, classLevels);
+  const periodStudents = useMemo(() => students.map(student => {
+    try {
+      const { level, section } = periodPlacement(student, store.examRegistrations || [], { year, term });
+      if (!level) return student;
+      const sameLevel = splitEmbeddedClass(student.level || student.classLevel).level === level;
+      const placement = section || (sameLevel ? student.classSection || student.subClass || splitEmbeddedClass(student.level).section : '');
+      return { ...student, level, classSection: placement, subClass: placement };
+    } catch (error) {
+      return { ...student, placementError: error.message };
+    }
+  }), [students, store.examRegistrations, year, term]);
+  const { levels, sections } = examClasses(assignedClasses, periodStudents, classLevels);
   const availableSubClasses = [...new Set([...sections(cls), ...customSubClasses])];
+  if ((!assignedClasses || assignedClasses.some(label => canonicalSchoolClass(label) === cls)) &&
+      periodStudents.some(student => studentMatchesSelectedClass(student, cls, '') && !detectStudentClassAndSub(student).subClassLevel))
+    availableSubClasses.unshift('');
   const handleClassChange = level => {
     setStudentSearch('');
     setCustomSubClasses([]);
     setCls(level);
-    setSubClass(sections(level)[0] || '');
+    const options = sections(level);
+    setSubClass(options.find(sc => periodStudents.some(s => studentMatchesSelectedClass(s, level, sc))) || options[0] || '');
   };
 
   // Assignments can arrive after the form mounts.
   useEffect(() => {
-    if (!assignedClasses || !levels.length) return;
+    if (!levels.length) return;
     if (!levels.includes(cls)) handleClassChange(levels[0]);
-    else if (!availableSubClasses.includes(subClass)) setSubClass(availableSubClasses[0] || '');
+    else if (!availableSubClasses.includes(subClass))
+      setSubClass(availableSubClasses.find(sc => periodStudents.some(s => studentMatchesSelectedClass(s, cls, sc))) || availableSubClasses[0] || '');
   }, [cls, subClass, JSON.stringify(levels), JSON.stringify(availableSubClasses)]);
 
   const filteredStudents = useMemo(() => {
-    let list = studentSearch.trim() ? [...(students || [])] : (students || []).filter((student) => studentMatchesSelectedClass(student, cls, subClass));
+    let list = studentSearch.trim()
+      ? periodStudents.filter(student => !assignedClasses || assignedClasses.some(label => studentInAssignedClass(student, label)))
+      : periodStudents.filter(student => studentMatchesSelectedClass(student, cls, subClass)
+      && (subClass || !detectStudentClassAndSub(student).subClassLevel));
     if (studentSearch.trim()) {
       const q = studentSearch.toLowerCase();
       list = list.filter(s =>
@@ -177,12 +193,16 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
       return (a.fullName || a.name || '').localeCompare(b.fullName || b.name || '');
     });
     return list;
-  }, [students, cls, subClass, studentSearch, studentSort]);
+  }, [periodStudents, cls, subClass, studentSearch, studentSort, assignedClasses]);
 
   useEffect(() => {
     const currentKey = selectedStudent?.studentId || selectedStudent?.id || '';
     const stillVisible = filteredStudents.some((student) => (student.studentId || student.id) === currentKey);
-    if (stillVisible) return;
+    if (stillVisible) {
+      const current = filteredStudents.find(student => (student.studentId || student.id) === currentKey);
+      if (current !== selectedStudent) setSelectedStudent(current);
+      return;
+    }
     if (filteredStudents[0]) {
       setSelectedStudent(filteredStudents[0]);
       return;
@@ -194,7 +214,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
     if (!studentSearch.trim() || !(selectedStudent?.id || selectedStudent?.studentId)) return;
     const detected = detectStudentClassAndSub(selectedStudent);
     setCls(canonicalSchoolClass(detected.classLevel));
-    setSubClass(normalizeSubClass(detected.classLevel, detected.subClassLevel));
+    setSubClass(detected.subClassLevel ? normalizeSubClass(detected.classLevel, detected.subClassLevel) : '');
   }, [studentSearch, selectedStudent]);
 
   const studentKey = selectedStudent.id || selectedStudent.studentId;
@@ -213,6 +233,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
   const draftKey = JSON.stringify([studentKey, cls, subClass, year, term]);
   const draft = drafts.get(draftKey);
   const [edited, setEdited] = useState(false);
+  const pendingExam = useRef(null);
   const appliedDraft = useRef(null);
 
   const loadMarks = record => {
@@ -233,6 +254,8 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
     setEdited(false);
     appliedDraft.current = null;
     loadMarks(subject ? savedEntry : drafts.get(draftKey));
+    if (pendingExam.current?.key === key) setExamsScore(pendingExam.current.value);
+    else pendingExam.current = null;
     setSavedAt(savedEntry?.updatedAt || '');
     if (changedStudentOrPeriod) { setSaveNotice(''); setSaveError(''); }
   }, [published, savedEntry, draftKey, subject, drafts]);
@@ -240,6 +263,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
   const editMark = (field, setter, value) => {
     dirty.current = true;
     setEdited(true);
+    if (field === 'rawExamScore') pendingExam.current = null;
     if (!subject) drafts.set(draftKey, { ...drafts.get(draftKey), [field]: value });
     setter(value);
   };
@@ -250,8 +274,8 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
   const examWeight = Number(academicSettings?.examWeight ?? 50);
   const test50 = Number((totalTest / CLASS_TEST_TOTAL_MAX * classWeight).toFixed(2));
   const exams50 = Number((Number(examsScore || 0) / 100 * examWeight).toFixed(2));
-  const totalScore = test50 + exams50;
-  const previewBand = { grade: proficiencyGrade(totalScore), remarks: proficiencyRemark(totalScore) };
+  const totalScore = Number((test50 + exams50).toFixed(2));
+  const previewBand = { grade: displayGrade(proficiencyGrade(totalScore), totalScore), remarks: proficiencyRemark(totalScore) };
   const completeMarks = [arrivalTest, test1, test2, test3, examsScore].every(value => value !== '' && value !== null && value !== undefined && Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 100);
   const grade = completeMarks ? previewBand?.grade || '' : '';
   const remarks = completeMarks ? previewBand?.remarks || '' : 'Enter all class and exam marks to calculate the grade.';
@@ -296,12 +320,15 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
 
   const saveScores = async (kind) => {
     if (saving || published) return;
+    if (selectedStudent.placementError) { setSaveError(selectedStudent.placementError); return; }
     if (!subject || !year || !term) { setSaveError('Choose a registered subject, term and academic year.'); return; }
     if (!studentKey) { setSaveError('Select a student before saving.'); return; }
     if ([arrivalTest, test1, test2, test3].some(value => value === '' || !Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > CLASS_TEST_MAX)) { setSaveError('Enter all four class tests, each between 0 and 100.'); return; }
     if (kind === 'exam' && (examsScore === '' || !Number.isFinite(Number(examsScore)) || Number(examsScore) < 0 || Number(examsScore) > 100)) { setSaveError('Enter an exam mark between 0 and 100. Zero is a valid submitted score.'); return; }
     setSaving(true); setSaveError(''); setSaveNotice('');
     try {
+      pendingExam.current = kind === 'class' && examsScore !== '' && !savedEntry?.hasExamScore
+        ? {key: hydratedKey.current, value: examsScore} : null;
       await persistStudentScores(saveScoreSheetEntry, buildEntry(kind));
       if (appliedDraft.current === draftKey) drafts.delete(draftKey);
       dirty.current = false;
@@ -312,7 +339,13 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
         setPublishedConflicts(keys => new Set(keys).add(scopeKey));
         setSaveError('This score was published. Check the term and year or request a correction from the administrator.');
         await store.refreshBackendData();
-      } else setSaveError(error.message || 'Scores could not be saved. Your inputs remain available to retry.');
+      } else {
+        const detail = error.payload?.detail;
+        const message = detail?.message || error.message || 'Scores could not be saved.';
+        setSaveError(/enrol|subclass|sub.class|reconcil/i.test(message)
+          ? message + ' Verify Exam Registration for ' + (subClass || cls) + ', ' + year + ' ' + term + '. Your marks are retained for retry.'
+          : message);
+      }
     }
     finally { setSaving(false); }
   };
@@ -355,7 +388,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
               style={{ width: '100%', padding: 4, borderRadius: 4, border: '1px solid #cbd5e1', fontWeight: 600, color: '#0f3a4b' }}
             >
               {availableSubClasses.map(sc => (
-                <option key={sc} value={sc}>{sc}</option>
+                <option key={sc} value={sc}>{sc || 'No recorded subclass'}</option>
               ))}
               {!assignedClasses && <option value="__ADD_NEW__">➕ Add Custom Sub-Class...</option>}
             </select>
@@ -488,15 +521,15 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
                 <input aria-label="Arrival test" disabled={inputLocked} type="number" step="any" min={0} max={CLASS_TEST_MAX} value={arrivalTest} onChange={(e) => editMark('arrivalTest', setArrivalTest, clampTest(e.target.value))} style={{ width: 80, padding: 3, border: '1px solid #cbd5e1', borderRadius: 4, textAlign: 'right' }} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <span style={{ fontSize: 11 }}>Class test 1 (/100):</span>
+                <span style={{ fontSize: 11 }}>First end-of-month test (/100):</span>
                 <input aria-label="Class test 1" disabled={inputLocked} type="number" step="any" min={0} max={CLASS_TEST_MAX} value={test1} onChange={(e) => editMark('test1', setTest1, clampTest(e.target.value))} style={{ width: 80, padding: 3, border: '1px solid #cbd5e1', borderRadius: 4, textAlign: 'right' }} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <span style={{ fontSize: 11 }}>Class test 2 (/100):</span>
+                <span style={{ fontSize: 11 }}>Mid-term test (/100):</span>
                 <input aria-label="Class test 2" disabled={inputLocked} type="number" step="any" min={0} max={CLASS_TEST_MAX} value={test2} onChange={(e) => editMark('test2', setTest2, clampTest(e.target.value))} style={{ width: 80, padding: 3, border: '1px solid #cbd5e1', borderRadius: 4, textAlign: 'right' }} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <span style={{ fontSize: 11 }}>Class test 3 (/100):</span>
+                <span style={{ fontSize: 11 }}>Second end-of-month test (/100):</span>
                 <input aria-label="Class test 3" disabled={inputLocked} type="number" step="any" min={0} max={CLASS_TEST_MAX} value={test3} onChange={(e) => editMark('test3', setTest3, clampTest(e.target.value))} style={{ width: 80, padding: 3, border: '1px solid #cbd5e1', borderRadius: 4, textAlign: 'right' }} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, fontWeight: 700, background: '#fef3c7', padding: '4px 6px', borderRadius: 4 }}>
@@ -528,6 +561,14 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
             </div>
           </div>
 
+          {selectedStudent.placementError && <p role="alert">{selectedStudent.placementError}</p>}
+          {completeMarks && subject && <details style={{padding:12,background:'#f0fdf4'}}>
+            <summary style={{cursor:'pointer',fontWeight:700}}>Preview assessment before submission</summary>
+            <p>{selectedStudent.fullName || selectedStudent.name} · {subClass || cls} · {subject} · {year} · {term}</p>
+            <p>Continuous assessment {test50} / {classWeight} · Exam {exams50} / {examWeight} · Aggregate {totalScore} / 100</p>
+            <p>Grade {grade} · {remarks}</p>
+            {teacherNote && <p>{teacherNote}</p>}
+          </details>}
           {completeMarks && <p>School grading preview: Grade {grade} · {remarks} (unsaved; official grade comes from the backend).</p>}
           {studentKey && !subjects.length && onRegister && (
             <button type="button" onClick={() => onRegister({ classLevel: cls, subClass, year, term, studentId: studentKey })}
@@ -537,7 +578,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
           )}
           {published && <p role="status">Published score · View only. Check the term and year or request a correction from the administrator.</p>}
           {savedEntry?.status === 'Declined' && <p role="status">Correct the marks and resubmit for approval. {savedEntry.declineNote}</p>}
-          {savedEntry && <p role="status">Last database result: {savedEntry.hasExamScore ? `${savedEntry.score ?? 'Not available'} / 100 · Grade ${savedEntry.grade || 'Not available'}` : 'Class score recorded · Exam not submitted'} ({savedEntry.status})</p>}
+          {savedEntry && <p role="status">Last database result: {savedEntry.hasExamScore ? `${savedEntry.score ?? 'Not available'} / 100 · Grade ${displayGrade(savedEntry.grade, savedEntry.score, savedEntry.letterGrade)}` : 'Class score recorded · Exam not submitted'} ({savedEntry.status})</p>}
           <div style={{ marginTop: 14, background: '#f8fafc', border: '1px solid #e2e8f0', padding: 12, borderRadius: 6 }}>
             <div style={{ fontWeight: 800, fontSize: 11, color: '#0f3a4b', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
               <span>Grading</span>

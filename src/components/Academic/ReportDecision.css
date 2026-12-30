@@ -1,0 +1,10 @@
+.report-decision { margin: 18px 0; padding: 18px; border: 1px solid #cbded5; border-radius: 12px; background: #f6fbf8; color: #173c33; font-size: 14px; overflow: auto; }
+.report-decision h3, .report-decision p { margin: 0 0 12px; }
+.report-decision table { width: 100%; margin: 12px 0; border-collapse: collapse; }
+.report-decision :is(td,th) { padding: 8px; text-align: left; border-bottom: 1px solid #cbded5; }
+.report-decision :is(button,input,select) { max-width: 100%; padding: 10px; margin: 0 8px 10px 0; border: 1px solid #b1c6bc; border-radius: 7px; background: white; color: inherit; }
+.report-decision input { width: 100%; }
+.report-decision button { cursor: pointer; font-weight: 600; }
+.report-decision button:disabled { opacity: .5; }
+.report-decision [role=alert] { color: #a12d24; }
+@media print { .report-decision { display: none; } }

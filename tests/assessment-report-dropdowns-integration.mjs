@@ -86,11 +86,11 @@ try {
     await select('Academic year', scope.academic_year);
     await select('Term', scope.term);
     await select('Class level', scope.class_level);
-    await select('Subclass', scope.sub_class);
+    await page.getByRole('checkbox', { name: scope.sub_class }).check();
     if (!consolidated) await select('Subject', 'Mathematics');
-    const preview = () => page.getByRole('button', { name: 'Preview report' }).click();
+    const preview = () => page.getByRole('button', { name: 'Generate preview' }).click();
     await preview();
-    await page.getByText('No approved assessments match this selection.').waitFor();
+    await page.getByText(/No approved assessments for/).waitFor();
     assert.deepEqual(sent, consolidated ? scope : { ...scope, subject: 'Mathematics' });
     mode = 'slow';
     await preview();
@@ -103,7 +103,12 @@ try {
     const sheet = page.locator('.subject-scroll .subject-sheet');
     await sheet.waitFor();
     assert.equal(await sheet.locator('tbody tr').count(), consolidated ? 2 : 205);
-    if (consolidated) assert.equal(await sheet.locator('tfoot td').first().innerText(), '142');
+    if (consolidated) {
+      assert.equal(await sheet.locator('tfoot td').first().innerText(), '142');
+      const math = sheet.locator('tbody tr').filter({hasText:'Mathematics'});
+      assert.equal(await math.locator('td').nth(3).innerText(), '200');
+      assert.equal(await math.locator('td').nth(4).innerText(), '41.00%');
+    }
     await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
     const name = output + '/' + (consolidated ? 'consolidated' : 'subject');
     await page.screenshot({ path: name + '.png' });

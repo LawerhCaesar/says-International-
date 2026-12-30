@@ -83,7 +83,8 @@ test('consolidation counts zero, omits null-only subjects and never sends subjec
     subject: 'Mathematics',
     count: 2,
     total: 82,
-    average: '41.00',
+    maximum: 200,
+    average: '41.00%',
     highest: 82,
     lowest: 0,
   });

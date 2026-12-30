@@ -1,8 +1,10 @@
+import ReportDecision from './ReportDecision';
 import { reportAttendanceText, withReportAttendance } from '../../lib/reportAttendance';
 import { attendanceRows } from '../../lib/attendanceRecords';
 import { terminalReportScope } from '../../lib/terminalReportRecords';
 import TerminalReportRemarks from './TerminalReportRemarks';
 import { mergeApprovedRemarks } from '../../lib/terminalReportRemarks';
+import { displayGrade } from '../../lib/schoolGrading';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { api } from '../../services/api';
@@ -29,9 +31,9 @@ function ReportPaper({ report, scope }) {
       <span><b>Next term begins:</b> {shown(report.resumption_date)}</span>
     </div>
     <table><thead><tr>{['No. of subjects','Total score','Highest score','Lowest score','Average score','Grade'].map(x=><th key={x}>{x}</th>)}</tr></thead>
-      <tbody><tr>{['subject_count','total_score','highest_score','lowest_score','average_score','grade'].map(x=><td key={x}>{shown(summary[x])}</td>)}</tr></tbody></table>
+      <tbody><tr>{['subject_count','total_score','highest_score','lowest_score','average_score','grade'].map(x=><td key={x}>{x === 'grade' ? displayGrade(summary.grade, summary.average_score, summary.letter_grade) : shown(summary[x])}</td>)}</tr></tbody></table>
     <table><thead><tr>{['Subject code','Subject','Class score','Exam score','Total / 100','Grade','Comments'].map(x=><th key={x}>{x}</th>)}</tr></thead>
-      <tbody>{report.rows.map((row,i)=><tr key={row.subject_code || `${row.subject}-${i}`}><td>{shown(row.subject_code)}</td><td>{shown(row.subject)}</td><td>{shown(row.class_score)}</td><td>{shown(row.exam_score)}</td><td>{shown(row.total)}</td><td>{shown(row.grade)}</td><td>{shown(row.remark)}</td></tr>)}</tbody></table>
+      <tbody>{report.rows.map((row,i)=><tr key={row.subject_code || `${row.subject}-${i}`}><td>{shown(row.subject_code)}</td><td>{shown(row.subject)}</td><td>{shown(row.class_score)}</td><td>{shown(row.exam_score)}</td><td>{shown(row.total)}</td><td>{displayGrade(row.grade, row.total, row.letter_grade)}</td><td>{shown(row.remark)}</td></tr>)}</tbody></table>
     {!report.rows.length && <p>No approved subject scores for this period.</p>}
     <div className="class-report-comments"><section><b>Class teacher's remarks</b><p>{shown(report.teacher_comment)}</p></section><section><b>Headteacher's remarks</b><p>{shown(report.head_comment)}</p></section></div>
     <div className="class-report-chart" aria-label="Subject performance out of 100">
@@ -107,6 +109,7 @@ export default function ClassTeacherReports({ classes = [], students = [] }) {
       {attendanceError && <p role="status" className="class-report-error no-print">{attendanceError}</p>}
       {reports?.length ? <ReportPaper report={reports[index]} scope={scope} /> : <p className="class-report-empty">{busy?'Loading saved reports…':reports?'No approved reports match this class, subclass, year and term. Check that these match the submitted score sheet, then select Preview again.':'Choose the academic period, then select Preview.'}</p>}
       {reports?.length > 0 && <TerminalReportRemarks key={`${remarkPeriod}|${reports[index].student_id}`} reports={[reports[index]]} scope={scope} onRecords={onRemarkRecords} />}
+      {reports?.length > 0 && <ReportDecision key={remarkPeriod + reports[index].student_id} reports={[reports[index]]} scope={scope} />}
     </section></div>
     {reports?.length > 0 && createPortal(
       <div className="class-report-print-root">
