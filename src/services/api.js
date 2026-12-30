@@ -1,3 +1,4 @@
+import { resolveBillCatalogue } from '../lib/billCatalogue.js';
 import { classTeacherCatalog } from '../lib/classTeacherCatalog.js';
 import { readAll } from '../lib/readAll.js';
 import { catalogNames } from '../lib/catalogNames.js';
@@ -257,9 +258,9 @@ export async function request(endpoint, options = {}) {
 export function sanitizePostedBillItems(items = []) {
   return (Array.isArray(items) ? items : [])
     .map((item) => ({
-      details: String(item?.details || item?.description || item?.name || 'Fee item').trim().slice(0, 100) || 'Fee item',
+      details: String(item?.details || item?.description || item?.name || 'Fee item').trim().slice(0, 255) || 'Fee item',
       amount: Number(item?.amount ?? item?.fee ?? 0) || 0,
-      serviceId: String(item?.serviceId || item?.service_id || item?.id || '').trim(),
+      serviceId: String(item?.catalog_item_id || item?.catalogItemId || item?.serviceId || item?.service_id || item?.id || '').trim(),
     }))
     .filter((item) => item.details);
 }
@@ -406,35 +407,25 @@ function studentNamesMatch(a, b) {
   return Boolean(n(a) && n(a) === n(b));
 }
 
-function optionalServiceId(item, name) {
-  const explicit = String(item?.serviceId || item?.service_id || item?.id || '').trim();
-  if (explicit && !/^optional:/i.test(explicit)) return explicit.slice(0, 100);
-  const slug = String(name || '')
-    .toLowerCase()
-    .replace(/&/g, ' and ')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 100);
-  return slug || 'optional-service';
+function validateBillAmounts(items) {
+  for (const item of items) {
+    const amount = item.amount ?? item.fee;
+    if (!String(amount ?? '').trim() || !Number.isFinite(Number(amount)) || Number(amount) < 0
+      || Number(Number(amount).toFixed(2)) !== Number(amount)) {
+      throw new Error('Every bill item needs a valid non-negative amount with at most two decimal places.');
+    }
+  }
 }
 
-function splitBillItemsForStudentLedger(items = []) {
-  const list = sanitizePostedBillItems(items);
+const postingBills = new Set();
+
+function splitBillItemsForStudentLedger(items) {
   let tuitionFee = 0;
   let stationeryFee = 0;
-  const optionalServices = [];
   const stationeryBreakdown = [];
-  list.forEach((item) => {
-    const details = item.details.replace(/^OPTIONAL:\s*/i, '').trim();
-    const lower = item.details.toLowerCase();
-    if (/^optional:/.test(lower) || /motivation levy|bus transport|feeding|pick up card|lunch|canteen/.test(lower)) {
-      optionalServices.push({
-        service_id: optionalServiceId(item, details),
-        name: details.slice(0, 255) || 'Optional service',
-        amount: item.amount,
-      });
-      return;
-    }
+  items.forEach((item) => {
+    const details = item.details;
+    const lower = details.toLowerCase();
     if (/stationer|textbook|exercise book/.test(lower)) {
       stationeryFee += item.amount;
       stationeryBreakdown.push({
@@ -446,9 +437,9 @@ function splitBillItemsForStudentLedger(items = []) {
     tuitionFee += item.amount;
   });
   return {
-    tuition_fee: tuitionFee,
-    stationery_fee: stationeryFee,
-    optional_services: optionalServices,
+    tuition_fee: Math.round(tuitionFee * 100) / 100,
+    stationery_fee: Math.round(stationeryFee * 100) / 100,
+    optional_services: [],
     stationery_package_breakdown: stationeryBreakdown,
   };
 }
@@ -2425,7 +2416,7 @@ export const api = {
     if (!studentId) {
       throw new Error('A student id is required to post an official academic bill.');
     }
-    if ((bill.items || []).some(item => !Number.isFinite(Number(item.amount ?? item.fee ?? 0)))) throw new Error('Every bill item needs a valid amount.');
+    validateBillAmounts(bill.items || []);
     const items = sanitizePostedBillItems(bill.items);
     if (!items.length || items.some(item => !Number.isFinite(item.amount) || item.amount < 0)) {
       throw new Error('Bill items must contain valid non-negative amounts.');
@@ -2443,26 +2434,42 @@ export const api = {
       student_id: studentId,
       academic_year: academicYear.slice(0, 50),
       term: normalizeBillTerm(bill.term),
-      class_level: classLevelForBillPost(bill.class_level || bill.classLevel),
+      class_level: bill.catalogueClass || classLevelForBillPost(bill.class_level || bill.classLevel),
+      items_breakdown: items.map(({ details, amount, serviceId }) => ({
+        details, amount, is_optional: false, ...(serviceId ? { catalog_item_id: serviceId } : {}),
+      })),
       tuition_fee: split.tuition_fee,
       stationery_fee: split.stationery_fee,
       optional_services: split.optional_services,
       arrears_brought_forward: Number(bill.arrears_brought_forward || 0) || 0,
       scholarship_discount: Number(bill.scholarship_discount || 0) || 0,
-      total_payable: totalPayable,
+      total_payable: Math.round(totalPayable * 100) / 100,
       billed_by: String(bill.billed_by || bill.billedBy || getUserFullName() || 'Accounts Office').slice(0, 255) || 'Accounts Office',
       due_date: billDueDate(bill.due_date || bill.dueDate),
     };
     if (split.stationery_package_breakdown.length) {
       payload.stationery_package_breakdown = split.stationery_package_breakdown;
     }
-    const saved = await request('/finance/bills/student', {
-      method: 'POST',
-      headers: { 'Idempotency-Key': await stableBillKey(payload) },
-      body: JSON.stringify(payload),
-    });
+    const scope = JSON.stringify([getAuthToken(), studentId, payload.academic_year, payload.term]);
+    if (postingBills.has(scope)) throw new Error('This student bill is already being posted. Refresh the ledger before retrying.');
+    postingBills.add(scope);
+    let saved;
+    try {
+      saved = await request('/finance/bills/student', {
+        method: 'POST',
+        headers: { 'Idempotency-Key': await stableBillKey(payload) },
+        body: JSON.stringify(payload),
+      });
+    } finally {
+      postingBills.delete(scope);
+    }
     const record = saved.bill || saved.data?.bill || saved.data || saved;
     const savedTotal = record.total_billed ?? record.total_payable ?? record.total_amount;
+    if (record.success === false || (record.academic_year && record.academic_year !== payload.academic_year)
+      || (record.term && record.term !== payload.term)
+      || (record.student_uuid && record.student_code && ![record.student_uuid, record.student_code].includes(studentId))) {
+      throw new Error('The server did not confirm the requested learner and period. Reconcile the ledger before retrying.');
+    }
     if (!(record.bill_id || record.id) || savedTotal == null || !Number.isFinite(Number(savedTotal))) {
       throw new Error('The backend did not confirm the saved bill ID and amount. Refresh the ledger before retrying.');
     }
@@ -2494,10 +2501,13 @@ export const api = {
     academicYear,
     billedBy,
     dueDate,
+    verifyCatalogue = false,
     useBatch = false,
     excludeStudentIds = [],
     billTemplateId,
   } = {}) => {
+    assertCompulsoryInitialBill(items);
+    validateBillAmounts(items);
     const sanitizedItems = sanitizePostedBillItems(items);
     const total = Number(totalAmount) || sanitizedItems.reduce((sum, item) => sum + item.amount, 0);
     const result = { posted: 0, skipped: 0, failed: 0, errors: [], billIds: [], postedStudentKeys: [] };
@@ -2577,10 +2587,21 @@ export const api = {
       return result;
     }
 
+    const catalogues = new Map();
     const postOfficialStudentBill = async (student = {}) => {
       const ids = billStudentIdCandidates(student);
       if (!ids.length) {
         throw new Error(`No database student id for ${student.fullName || student.studentName || 'student'}`);
+      }
+      const year = student.billingAcademicYear || academicYear;
+      const academicTerm = normalizeBillTerm(student.billingTerm || term);
+      let catalogue;
+      if (verifyCatalogue) {
+        const key = JSON.stringify([year, academicTerm]);
+        if (!catalogues.has(key)) catalogues.set(key, api.getFeeTemplates({ academicYear: year, academicTerm }));
+        const snapshot = await catalogues.get(key);
+        if (snapshot.academicYear !== year || snapshot.academicTerm !== academicTerm) throw new Error('Fee catalogue period mismatch.');
+        catalogue = resolveBillCatalogue(snapshot, student, classLevel, sanitizedItems, verifyCatalogue === 'individual' && targets.length === 1);
       }
       let lastError = null;
       for (const studentId of ids) {
@@ -2588,7 +2609,8 @@ export const api = {
           const response = await api.postStudentAcademicBill({
             student_id: studentId,
             class_level: student.level || student.classLevel || classLevel,
-            items: sanitizedItems,
+            catalogueClass: catalogue?.key,
+            items: catalogue?.lines || sanitizedItems,
             total_amount: total,
             term: student.billingTerm || term,
             academic_year: student.billingAcademicYear || academicYear,
@@ -2601,6 +2623,9 @@ export const api = {
             const locked = new Error('The financial accounting period is currently locked. Bills cannot be posted until it is unlocked.');
             locked.status = 400;
             throw locked;
+          }
+          if (error.status === 409 && /Bill for student .+ already exists \(Invoice: .+\)/i.test(error.message)) {
+            return { alreadyBilled: true, studentId };
           }
           lastError = error;
           if (isStudentMissingError(error)) continue;
@@ -2630,7 +2655,7 @@ export const api = {
           result.posted += 1;
           result.postedStudentKeys.push(value.studentKey);
           const savedBill = value.response?.bill || value.response?.data?.bill || value.response?.data || value.response;
-          const billId = savedBill?.bill_id || savedBill?.id;
+          const billId = savedBill?.fee_id || savedBill?.bill_id || savedBill?.id;
           if (billId) result.billIds.push(billId);
         }
       } else {

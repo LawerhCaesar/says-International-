@@ -1,3 +1,5 @@
+import { billCatalogueClass } from '../lib/billCatalogue';
+import { studentSavedBills as savedTermBills } from '../lib/studentSavedBills';
 import Payroll from '../components/Payroll/Payroll';
 import LiveBalanceSheet from '../components/Finance/accounting/BalanceSheet';
 import AccountingWorkspace from '../components/Finance/AccountingWorkspace';
@@ -24,7 +26,7 @@ import SubmitPVRequest from '../components/Finance/SubmitPVRequest';
 import OfficialPayPVForm from '../components/Finance/PayPVForm';
 import { buildStudentOptions, applicationLinksStudent } from '../lib/recordRules.js';
 import { getAuthUser, api } from '../services/api';
-import { ALL_SUB_CLASSES, getMappedSubClasses } from '../data/classStructure';
+import { CLASS_SUBCLASS_MAP, ALL_SUB_CLASSES, getMappedSubClasses } from '../data/classStructure';
 import { SCHOOL_PL_ACCOUNTS, BANK_RECEIVING_ACCOUNTS, PHOTO_RECEIVING_ACCOUNTS, ALL_RECEIVING_ACCOUNTS, getPlAccountCode, printPvPage } from '../data/chartOfAccounts';
 
 const ACCOUNT_BG = '#0f3a4b';
@@ -1675,8 +1677,14 @@ function PrepareStudentAcademicBillForm({ setM, students = [] }) {
         classLevel: formCurrentClass || currClass,
         items: billItems.map(item => ({ details: item.description, amount: item.fee })),
         totalAmount: compulsoryTotal + otherTotal,
-        term: `${currTerm || 'Term 1'} · ${currYear || '2025/2026'}`,
+        term: currTerm,
+        academicYear: currYear,
+        verifyCatalogue: 'individual',
       });
+      if (persist?.skipped && !persist.failed) {
+        setJournalStatusNotice('Already billed for this term. No duplicate posted.');
+        return;
+      }
       if (persist?.failed || persist?.reconciliationPending || !((persist?.posted || 0) + (persist?.skipped || 0))) {
         setJournalStatusNotice(`${persist?.posted ? 'Bill saved; Accounts reconciliation needed. Do not post again.' : 'Bill posting was not confirmed.'} ${persist?.errors?.join(' ') || 'Check the database before retrying.'}`);
         return;
@@ -9463,23 +9471,21 @@ function PrintAllPostClassStudentsBillsForm({ setM }) {
 
   const classStudents = useMemo(() => {
     const roster = (portalData.onboardedStudents || []).filter((student) => {
-      const level = String(student.level || student.classLevel || '').toLowerCase();
-      const section = String(student.classSection || student.subClass || student.section || '').toLowerCase();
-      const cls = String(postClass || '').toLowerCase().trim();
-      const base = cls.replace(/\s*[a-d]$/i, '');
-      const matchClass = !cls || level === cls || level.includes(base) || base.includes(level.replace(/\s+[a-d]$/i, ''));
-      const wanted = String(postSubClass || 'All').toLowerCase().trim();
-      const matchSection = wanted === 'all' || !wanted
-        || section === wanted
-        || section.includes(wanted)
-        || wanted.includes(section)
-        || `${level} ${section}`.includes(wanted);
-      return matchClass && matchSection;
+      const level = String(student.level || student.classLevel || '').trim();
+      const section = String(student.classSection || student.subClass || student.section || '').trim();
+      const base = level.replace(/(\d)\s*[a-d]$/i, '$1');
+      const stream = /^[a-d]$/i.test(section) ? base + section : section || level;
+      return base.toLowerCase() === postClass.toLowerCase()
+        && (postSubClass === 'All' || stream.toLowerCase() === postSubClass.toLowerCase())
+        && !/inactive|withdraw|suspend|cancel|archived/i.test(student.status || '')
+        && (student.studentId || student.id);
     });
     return roster.map((student) => {
-      const fee = (portalData.studentFees || []).find((row) => row.studentId === student.studentId);
+      const fee = savedTermBills(portalData.studentFees || [], student, {academicYear:postYear,term:postTerm})
+        .find(row => !/cancel|void|revers/i.test(row.status || ''));
       const billed = Number(fee?.billedAmount || 0) || 0;
       return {
+        student,
         id: student.studentId || student.id,
         name: student.fullName || student.name,
         dept: postDept,
@@ -9489,7 +9495,7 @@ function PrintAllPostClassStudentsBillsForm({ setM }) {
         total: billed,
       };
     });
-  }, [portalData.onboardedStudents, portalData.studentFees, postClass, postSubClass, postDept]);
+  }, [portalData.onboardedStudents, portalData.studentFees, postClass, postSubClass, postDept, postYear, postTerm]);
 
   const totalBilling = classStudents.reduce((sum, s) => sum + s.total, 0);
 
@@ -9504,28 +9510,44 @@ function PrintAllPostClassStudentsBillsForm({ setM }) {
   };
 
   const handlePostClassBills = async () => {
-    if (!portalData.postClassBillsBatch) {
-      alert('Class batch billing is not available in this session.');
-      return;
-    }
+    if (batchBusy) return;
     setBatchBusy(true);
     setBatchNotice('');
     try {
-      const result = await portalData.postClassBillsBatch({
-        classLevel: postClass,
-        academicYear: postYear,
-        term: postTerm,
-      });
-      if (result.failed && !result.posted && !result.skipped) {
-        const message = result.errors?.[0] || 'Class batch billing failed.';
-        setBatchNotice(message);
-        alert(message);
+      const targets = filteredStudents.filter(row => !row.total);
+      if (!targets.length) {
+        setBatchNotice('No unbilled students in this selection.');
         return;
       }
-      const totalNote = result.totalAmountBilled ? ` Total billed: GHS ${formatGhs(result.totalAmountBilled)}.` : '';
-      const skipNote = result.skipped ? ` Skipped ${result.skipped} already billed.` : '';
-      setBatchNotice(`Posted ${result.posted} student bills for ${postClass}.${skipNote}${totalNote}`);
-      setSubTitleText(`Academic Year ${postYear} · ${postTerm} · Class: ${postClass} - ${postSubClass}`);
+      const snapshot = await api.getFeeTemplates({academicYear:postYear, academicTerm:postTerm});
+      if (snapshot.academicYear !== postYear || snapshot.academicTerm !== postTerm) throw new Error('Catalogue period mismatch.');
+      const groups = new Map();
+      for (const {student} of targets) {
+        const key = billCatalogueClass(snapshot, student, postClass);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(student);
+      }
+      const batches = Array.from(groups, ([classLevel, targetStudents]) => {
+        const items = snapshot.feeSchedule[classLevel].baseBill;
+        const totalAmount = items.reduce((sum,item) => sum + Math.round(Number(item.amount)*100),0)/100;
+        if (!(totalAmount > 0)) throw new Error('Check compulsory rates for ' + classLevel);
+        return {classLevel, targetStudents, items, totalAmount};
+      });
+      const preview = batches.map(group => group.classLevel + ' · ' + group.targetStudents.length +
+        ' students × GHS ' + formatGhs(group.totalAmount)).join('\n');
+      if (!window.confirm('Post compulsory bills for ' + postClass + ' · ' + postSubClass + ' · ' + postYear + ' · ' + postTerm + '?\n' + preview)) return;
+      let posted = 0;
+      let skipped = filteredStudents.length - targets.length;
+      const errors = [];
+      for (const batch of batches) {
+        const result = await portalData.postAcademicBill({...batch, academicYear:postYear, term:postTerm, verifyCatalogue:true});
+        posted += result.posted;
+        skipped += result.skipped;
+        errors.push(...result.errors);
+        if (result.reconciliationPending) break;
+      }
+      setBatchNotice('Submitted ' + posted + ' bills. Skipped ' + skipped + ' already billed. ' + (errors[0] || ''));
+      setSubTitleText([postYear,postTerm,postClass,postSubClass].join(' · '));
     } catch (error) {
       setBatchNotice(error.message || 'Class batch billing failed.');
       alert(error.message || 'Class batch billing failed.');
@@ -9614,12 +9636,9 @@ function PrintAllPostClassStudentsBillsForm({ setM }) {
               </div>
               <div>
                 <label style={{ display: 'block', fontWeight: 600, marginBottom: 2 }}>Select Post Class</label>
-                <select value={postClass} onChange={(e) => setPostClass(e.target.value)} style={{ width: '100%', padding: '3px 6px', fontSize: 11, border: '1px solid #94a3b8', borderRadius: 3, background: '#fff' }}>
-                  <option value="Basic 8">Basic 8</option>
-                  <option value="Basic 7">Basic 7</option>
-                  <option value="Basic 9">Basic 9</option>
-                  <option value="Basic 6">Basic 6</option>
-                  <option value="Basic 5">Basic 5</option>
+                <select value={postClass} onChange={(e) => { setPostClass(e.target.value); setPostSubClass("All"); }} style={{ width: '100%', padding: '3px 6px', fontSize: 11, border: '1px solid #94a3b8', borderRadius: 3, background: '#fff' }}>
+                  {Object.keys(CLASS_SUBCLASS_MAP).filter(name => !name.startsWith('KG ')).map(name =>
+                    <option key={name} value={name}>{name}</option>)}
                 </select>
               </div>
               <div>
@@ -9646,8 +9665,8 @@ function PrintAllPostClassStudentsBillsForm({ setM }) {
               <button
                 type="button"
                 onClick={handlePostClassBills}
-                title="Unavailable until approved fee structures and preview are implemented by the backend"
-                disabled={true}
+                title="Review saved rates for the filtered students before posting"
+                disabled={batchBusy || !filteredStudents.length}
                 style={{ width: '100%', padding: '6px 8px', background: '#0f3a4b', color: '#fff', border: '1px solid #0f3a4b', borderRadius: 3, fontWeight: 800, fontSize: 11, cursor: batchBusy ? 'wait' : 'pointer' }}
               >
                 {batchBusy ? 'Posting class bills…' : 'Post class bills to ledger'}

@@ -22,6 +22,9 @@ await page.route('**/api/**',async route=>{
    }
  }
  if(path==='/finance/fees')value=fees;
+ if(path==='/finance/fee-templates')value={academicYear:'2026/2027',academicTerm:'Term 1',version:2,stationerySchedule:[],feeSchedule:{
+  'Basic 7':{baseBill:[{details:'Tuition',id:'T',amount:100},{details:'Stationery',id:'S',amount:23.45}],optionalBills:[]}
+ }};
  if(path==='/admissions/applications'){
   if(method==='POST'){await new Promise(r=>setTimeout(r,100));apps=[{id:appId,...body,status:'Submitted'}];value=apps[0];}else value=apps;
  }
@@ -48,13 +51,14 @@ try{
  assert.equal(calls.filter(c=>c.path==='/students/onboard').length,0);
  await page.waitForFunction(()=>window.testStore.onboardedStudents.length===1);
  assert.equal(await page.evaluate(()=>window.testStore.onboardedStudents[0].studentEmail),'bortey.borketey@remaljcarewell.edu.gh');
- const bill={studentId,items:[{details:'Tuition',amount:100},{details:'Stationery',amount:23.45}],totalAmount:123.45,term:'Term 1'};
+ const bill={studentId,verifyCatalogue:true,academicYear:'2026/2027',classLevel:'Basic 7',items:[{details:'Tuition',amount:100},{details:'Stationery',amount:23.45}],totalAmount:123.45,term:'Term 1'};
  let result=await page.evaluate(b=>window.testStore.postAcademicBill(b),bill);assert.equal(result.posted,1);
  await page.waitForFunction(()=>window.testStore.studentFees[0]?.billedAmount===123.45);
  assert.equal(await page.evaluate(()=>window.testStore.feeAccounts[0].billed),123.45);
  result=await page.evaluate(b=>window.testStore.postAcademicBill(b),bill);assert.equal(result.posted,1);
  assert.equal(await page.evaluate(()=>window.testStore.studentFees[0].billedAmount),123.45,'a replay does not add the bill a second time');
- const posts=calls.filter(c=>c.path==='/finance/bills/student');assert.equal(posts[0].key,posts[1].key);assert.equal(posts[0].body.student_id,studentId);
+ const posts=calls.filter(c=>c.path==='/finance/bills/student');assert.deepEqual(posts[0].body.items_breakdown.map(item=>item.catalog_item_id),['T','S']);
+ assert.equal(posts[0].key,posts[1].key);assert.equal(posts[0].body.student_id,studentId);
  failBill=true;result=await page.evaluate(b=>window.testStore.postAcademicBill(b),bill);assert.equal(result.failed,1);
  assert.equal(await page.evaluate(()=>window.testStore.studentFees[0].billedAmount),123.45);
  await page.reload();await page.waitForFunction(()=>window.testStore?.studentFees[0]?.billedAmount===123.45&&!window.testStore.isRefreshingBackend);
