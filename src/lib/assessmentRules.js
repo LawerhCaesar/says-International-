@@ -14,6 +14,7 @@ export function rawAssessment(entry) {
   return { classScore, examScore, max, marks, hasBreakdown };
 }
 export function normalizeAssessment(raw = {}) {
+  raw = raw.entry ?? raw;
   const score = Array.isArray(raw.scores) ? (raw.scores[0] || {}) : raw;
   const breakdown = score.class_breakdown || raw.class_breakdown || {};
   const field = (snake, camel) => score[snake] ?? score[camel] ?? raw[snake] ?? raw[camel];

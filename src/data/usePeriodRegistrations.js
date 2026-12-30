@@ -9,7 +9,8 @@ export function usePeriodRegistrations(store, year, term, explicit = true) {
   const teacher = portalForRole(user?.role) === 'teacher';
   const current = year === (settings.academicYear || settings.academic_year)
     && term === (settings.academicTerm || settings.academic_term);
-  const key = teacher && explicit && !current && year && term ? JSON.stringify([user.id, year, term]) : '';
+  const [attempt, setAttempt] = useState(0);
+  const key = teacher && explicit && !current && year && term ? JSON.stringify([user.id, year, term, attempt]) : '';
   const revision = key ? JSON.stringify(store.examRegistrations?.map(row => [row.id, row.status])) : '';
   const [response, setResponse] = useState(null);
   useEffect(() => {
@@ -23,6 +24,12 @@ export function usePeriodRegistrations(store, year, term, explicit = true) {
     });
     return () => { active = false; };
   }, [key, year, term, revision]);
-  if (!key) return { rows: store.examRegistrations || empty, error: store.syncErrors?.examRegsRes };
-  return response?.key === key ? response : { rows: empty, loading: true };
+  const retry = () => {
+    if (key) setAttempt(n => n + 1);
+    store.refreshBackendData?.();
+  };
+  const result = !key ? { rows: store.examRegistrations || empty, error: store.syncErrors?.examRegsRes }
+    : response?.key === key ? response : { rows: empty, loading: true };
+  return { ...result, retry, scopeStore: { ...store, examRegistrations: result.rows,
+    syncErrors: { ...store.syncErrors, examRegsRes: result.error } } };
 }

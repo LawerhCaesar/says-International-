@@ -213,6 +213,10 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
   }, [adminRole, activeNav]);
 
   useEffect(() => {
+    if (activeNav === 'Transcripts & Results') refreshBackendData?.();
+  }, [activeNav, refreshBackendData]);
+
+  useEffect(() => {
     if (activeNav !== 'Student Roster' && activeNav !== 'Applications & Forms') return undefined;
     let cancelled = false;
     const refreshAdmissions = invalidateQueries
@@ -2757,8 +2761,13 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                   <h2 className="panel__title" style={{ color: '#4c1d95', display: 'flex', alignItems: 'center', gap: 8 }}>
                     <FileCheck size={18} /> Uploaded Scores — Approval Board
                   </h2>
+                  <button className="academic-button" disabled={isRefreshingBackend} onClick={() => refreshBackendData()}>
+                    Refresh scores
+                  </button>
                   <span className="status-pill status-pill--info">
-                    {(results || []).filter(canApproveScore).length} Pending Review
+                    {syncErrors.scoreSheetsRes || syncErrors.connection
+                      ? <span role="alert">Scores may be incomplete. Refresh scores to retry.</span>
+                      : <>{(results || []).filter(canApproveScore).length} Pending Review</>}
                   </span>
                 </div>
 

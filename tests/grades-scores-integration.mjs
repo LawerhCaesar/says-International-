@@ -10,7 +10,7 @@ try {
  const records=students.slice(0,3).map((s,i)=>({id:`result-${i}`,entry_key:`opaque-${i}`,student_id:s.id,student_name:s.full_name,subject:'Mathematics',class_level:'KG 2',sub_class:'KG 2A',academic_year:i?'2026/2027':'2026-2027',term:i?'Term 1':'1st Term',class_score:[40,0,30][i],exam_score:i<2?[42,0][i]:null,total_score:i<2?[82,0][i]:null,has_class_score:true,has_exam_score:i<2,status:i===2?'Class Score Recorded':i===1?'Pending Approval':'Approved'}));
  let latePublication=false, writes=0;
  await page.route('**/api/**',async route=>{
-  const path=new URL(route.request().url()).pathname.replace('/api/v1','');let data=[];
+  const path=new URL(route.request().url()).pathname.split('/api/v1').pop();let data=[];
   if(path==='/exams/registrations')data=students.flatMap((s,i)=>(i ? ['Term 1'] : ['Term 1','Term 2']).map(term=>({
     student_id:s.id,class_level:'KG 2',sub_class:'KG 2A',term,academic_year:'2026/2027',subjects:['Mathematics']
   })));
@@ -67,6 +67,7 @@ try {
  await mainTerm('Term 3');
  async function mainTerm(label) { await page.locator('main select').filter({has:page.locator('option:text-is("Term 2")')}).selectOption(label); }
  assert.ok(await submit.isDisabled());
+ await page.getByLabel('Subject title').getByRole('option',{name:'No registered subjects'}).waitFor({state:'attached'});
  assert.equal(await page.getByLabel('Subject title').innerText(),'No registered subjects');
  await page.locator('.sidebar-item').filter({hasText:'Grades'}).click();
  await mainTerm('Term 3');

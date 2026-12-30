@@ -6,7 +6,7 @@ The backend handoff describes migration `e8c2d3e4f5a6` after `d7b1c2d3e4f5`. Con
 
 **Release gate** — Report decisions default to disabled. Set `VITE_TERMINAL_REPORT_DECISIONS=true` only in the isolated verification build until acceptance. Preview can materialize a draft. Browser fixtures alone do not authorize production enablement. Retire legacy score writes or enforce the same verified enrolment, registration and staff assignment checks on every alias, including requests omitting `submit_kind`. The frontend sends the raw POST contract for creates and edits. It cannot secure other clients.
 
-Paths below are relative to the configured API base. Authenticate every request and enforce school, staff role, learner, teacher assignment and period access on the server. Never trust a role, name, total, assignment or approval supplied by the browser.
+Paths below are relative to the configured API base. Authenticate every request and enforce school, staff role, learner, teacher assignment and period access on the server. Never trust a role, name, total, assignment or approval supplied by the browser
 
 ## 1. Repair enrolment and score persistence
 

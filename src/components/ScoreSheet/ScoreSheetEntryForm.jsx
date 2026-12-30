@@ -1,7 +1,7 @@
 import { usePeriodRegistrations } from '../../data/usePeriodRegistrations';
 import { studentInAssignedClass } from '../../lib/teacherClassAssignments';
 import { examClasses } from '../../lib/examClasses';
-import { findScoreEntry, isPublished, scoreSubjects, periodPlacement } from '../../lib/scoreScope';
+import { hasRegistration, findScoreEntry, isPublished, scoreSubjects, periodPlacement } from '../../lib/scoreScope';
 import { canonicalSchoolClass } from '../../lib/classLabelMatch';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { displayGrade, proficiencyGrade, proficiencyRemark } from '../../lib/schoolGrading';
@@ -222,7 +222,11 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
   const studentKey = selectedStudent.id || selectedStudent.studentId;
   const studentSelectKey = selectedStudent.studentId || selectedStudent.id;
 
-  const subjects = scoreSubjects({ ...store, examRegistrations: registrations.rows }, getAuthUser() || {}, { requireRegistration, classLevel: cls, subClass, term, year }, selectedStudent);
+  const scope = { requireRegistration, classLevel: cls, subClass, term, year };
+  const subjects = scoreSubjects(registrations.scopeStore, getAuthUser() || {}, scope, selectedStudent);
+  const registered = studentKey && hasRegistration(registrations.rows, scope, selectedStudent);
+  const lookupError = registrations.error || store.syncErrors?.subjectsRes || store.syncErrors?.teachingAssignmentsRes
+    || (store.showingCachedData && 'Reconnect to verify subject registrations.');
   const subject = requestedSubject ? subjects.find(name => name.toLowerCase() === requestedSubject.toLowerCase()) || '' : subjects[0] || '';
   const savedEntry = findScoreEntry(results || [], selectedStudent, { subject, term, year });
   const scopeKey = JSON.stringify([studentKey, subject, term, year]);
@@ -335,7 +339,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
       if (appliedDraft.current === draftKey) drafts.delete(draftKey);
       dirty.current = false;
       setSavedAt(new Date().toLocaleString());
-      setSaveNotice(kind === 'exam' ? 'Exam score saved to the database for approval.' : savedEntry?.hasExamScore ? 'Class scores saved. Resubmit the exam for approval.' : 'Class scores saved to the database.');
+      setSaveNotice(kind === 'exam' ? 'Exam score saved to the database. Pending admin approval.' : savedEntry?.hasExamScore ? 'Class scores saved. Resubmit the exam for approval.' : 'Class scores saved to the database.');
     } catch (error) {
       if (/published score/i.test(error.message)) {
         setPublishedConflicts(keys => new Set(keys).add(scopeKey));
@@ -410,7 +414,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
           <div style={{ marginBottom: 8 }}>
             <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>Subject title</label>
             <select aria-label="Subject title" disabled={saving || !subjects.length} value={subject} onChange={(e) => setSubject(e.target.value)} style={{ width: '100%', padding: 4, borderRadius: 4, border: '1px solid #cbd5e1' }}>
-              {!subject && <option value="">{subjects.length ? 'Select registered subject' : 'No registered subjects'}</option>}
+              {!subject && <option value="">{subjects.length ? 'Select registered subject' : registrations.loading ? 'Checking registrations…' : lookupError || registered ? 'Subjects unavailable' : 'No registered subjects'}</option>}
               {subjects.map(value => <option key={value}>{value}</option>)}
             </select>
           </div>
@@ -496,11 +500,11 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
             </div>
           </div>
 
-          {studentKey && !subject && !registrations.loading && !registrations.error && (
+          {studentKey && !subject && !registrations.loading && !lookupError && (
             <p role="status" style={{background:'#fff7df',color:'#78420c',padding:12,marginBottom:12}}>
               <strong>Draft only.</strong> You can enter marks now. {subjects.length
                 ? 'Select a registered subject'
-                : 'Register a subject for this learner and period'} before saving or submitting.
+                : registered ? 'Ask the admin to check the active subject list and your teaching assignment' : 'Register a subject for this learner and period'} before saving or submitting.
               Draft marks are lost on refresh or sign-out.
             </p>
           )}
@@ -564,7 +568,12 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
           </div>
 
           {registrations.loading && <p role="status">Checking registrations…</p>}
-          {registrations.error && <p role="alert">{registrations.error}</p>}
+          {lookupError && <p role="alert">{lookupError}</p>}
+          {!registrations.loading && (lookupError || (studentKey && !subjects.length)) && (
+            <button type="button" className="academic-button" disabled={store.isRefreshingBackend || saving} onClick={registrations.retry}>
+              Refresh registered subjects
+            </button>
+          )}
           {selectedStudent.placementError && <p role="alert">{selectedStudent.placementError}</p>}
           {completeMarks && subject && <details style={{padding:12,background:'#f0fdf4'}}>
             <summary style={{cursor:'pointer',fontWeight:700}}>Preview assessment before submission</summary>
@@ -574,7 +583,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
             {teacherNote && <p>{teacherNote}</p>}
           </details>}
           {completeMarks && <p>School grading preview: Grade {grade} · {remarks} (unsaved; official grade comes from the backend).</p>}
-          {studentKey && !subjects.length && !registrations.loading && !registrations.error && onRegister && (
+          {studentKey && !subjects.length && !registrations.loading && !lookupError && !registered && onRegister && (
             <button type="button" onClick={() => onRegister({ classLevel: cls, subClass, year, term, studentId: studentKey })}
               style={{ padding: '8px 12px', border: 0, borderRadius: 6, background: '#075985', color: 'white', cursor: 'pointer' }}>
               Open Exam Registration for {subClass || cls}

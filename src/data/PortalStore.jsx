@@ -63,7 +63,8 @@ function mapTeachingAssignment(item) {
   const classes = splitStoredList(
     item.classes || item.assigned_classes || item.assignedClasses || item.class_assigned || item.classAssigned || item.assigned_class || item.assignedClass
   );
-  const subjects = splitStoredList(item.subjects || item.assigned_subjects || item.assignedSubjects || item.subject);
+  const rawSubjects = item.subjects || item.assigned_subjects || item.assignedSubjects || item.subject;
+  const subjects = Array.isArray(rawSubjects) ? catalogNames(rawSubjects) : splitStoredList(rawSubjects);
   const staffId = String(item.staffId || item.staff_id || item.staff_code || '').trim();
   const teacherName = String(item.teacherName || item.teacher_name || item.full_name || item.fullName || item.name || '').trim();
   const userId = String(item.userId || item.user_id || '').trim();
@@ -195,7 +196,11 @@ function mergeByKey(arrA = [], arrB = [], keyFn) {
       } else {
         const prevTime = new Date(prev.updatedAt || prev.submittedAt || prev.lastSyncedAt || 0).getTime();
         const itemTime = new Date(item.updatedAt || item.submittedAt || item.lastSyncedAt || 0).getTime();
-        if (itemTime > prevTime) {
+        // A current score sheet can supersede a draft in the results feed even without timestamps.
+        const replacesDraft = item.assessmentRecord && !prev.assessmentRecord
+          && !isPublished(prev) && !prev.hasExamScore && !prev.declineNote
+          && prev.status === 'Class Score Recorded' && canApproveScore(item);
+        if (itemTime > prevTime || (itemTime === prevTime && replacesDraft)) {
           map.set(k, { ...prev, ...item });
         } else {
           map.set(k, { ...item, ...prev });
@@ -2518,7 +2523,8 @@ export function PortalDataProvider({ children, enabled = false }) {
         const raw = record.assessmentRecord
           ? await api.getScoreSheet(record.backendId)
           : (await api.getResults()).find(row => row.id === record.id);
-        const latest = raw && mapScoreSheetEntry(raw.sheet || raw.score_sheet || raw.data || raw);
+        const body = raw?.data ?? raw;
+        const latest = body && mapScoreSheetEntry(body.entry || body.sheet || body.score_sheet || body);
         if (!canApproveScore(latest) || latest.id !== (record.backendId || record.id)
           || latest.score !== record.score || latest.updatedAt !== record.updatedAt
           || latest.decisionRevision !== record.decisionRevision) {
@@ -3462,7 +3468,8 @@ export function PortalDataProvider({ children, enabled = false }) {
             api.getExamRegistrations({ academic_year: entry.year, term: entry.term }),
             api.getScoreSheetEntries({ academic_year: entry.year, term: entry.term, subject: entry.subject }),
           ]);
-          const current = { ...dataRef.current, examRegistrations: extractExamRegistrations(registrations) };
+          const current = { ...dataRef.current, examRegistrations: extractExamRegistrations(registrations),
+            syncErrors: { ...dataRef.current.syncErrors, examRegsRes: null } };
           if (!scoreSubjects(current, user, entry, learner).includes(entry.subject)) {
             throw new Error('No active exam registration for this learner, subject and period. Check Exam Registration before saving.');
           }

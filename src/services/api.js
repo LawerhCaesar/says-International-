@@ -1,3 +1,5 @@
+import { readAll } from '../lib/readAll.js';
+import { catalogNames } from '../lib/catalogNames.js';
 import { extractReportRemarks } from '../lib/terminalReportRemarks.js';
 import { assertCompulsoryInitialBill } from '../lib/initialBillRules.js';
 import { hasConfirmedPayment } from '../lib/pvPaymentHistory.js';
@@ -296,31 +298,33 @@ export function mapExamRegistration(raw, fallback = {}) {
   const source = raw?.registration || raw?.data || raw || {};
   if (!source || typeof source !== 'object' || Array.isArray(source)) return null;
   const id = source.id || source.registration_id || source._id || '';
-  const studentId = source.student_id || source.studentId || fallback.studentUuid || fallback.studentId || '';
+  const studentCode = source.student_code || source.student_id_code || source.studentCode || fallback.studentCode || '';
+  const studentId = source.student_uuid || source.student_id || source.studentId || fallback.studentUuid || fallback.studentId || studentCode;
   if (!id && !studentId) return null;
-  const subjects = source.subjects || fallback.subjects || [];
+  const subjects = source.subjects ?? source.registered_subjects ?? source.subject_names ?? fallback.subjects ?? [];
   return {
     id: id || studentId,
     studentId,
-    studentCode: source.student_code || source.student_id_code || source.studentCode || fallback.studentCode || '',
+    studentCode,
     studentName: source.student_name || source.studentName || fallback.studentName || '',
     classLevel: source.class_level || source.classLevel || fallback.classLevel || '',
-    subClass: source.sub_class || source.sub_class_level || source.subClassLevel || source.subClass || source.class_section || source.section || fallback.subClass || fallback.classSection || '',
+    subClass: source.sub_class || source.sub_class_level || source.subClassLevel || source.subClass || source.class_section || source.classSection || source.section || fallback.subClass || fallback.classSection || '',
     gender: source.gender || source.sex || fallback.gender || '',
     academicYear: source.academic_year || source.academicYear || fallback.academicYear || '',
-    term: source.term || fallback.term || '',
+    term: source.term || source.academic_term || fallback.term || '',
     examType: source.exam_type || source.examType || fallback.examType || '',
     examCenter: source.exam_center || source.examCenter || fallback.examCenter || '',
-    subjects: Array.isArray(subjects) ? subjects : [],
+    subjects: catalogNames(typeof subjects === 'string' ? subjects.split(/[,;\n]/) : subjects),
     indexNumber: source.index_number || source.indexNumber || fallback.indexNumber || '',
     notes: source.notes || fallback.notes || '',
-    status: source.status || 'Registered - Hall Pass Valid',
+    status: source.is_active === false || source.active === false || source.deleted_at ? 'Inactive' : source.status || 'Registered - Hall Pass Valid',
     registeredAt: String(source.created_at || source.registered_at || source.registeredAt || new Date().toISOString()).slice(0, 10),
     registeredBy: source.registered_by || source.registeredBy || 'Academic Head / Admin',
   };
 }
 
 export function extractExamRegistrations(raw) {
+  raw = raw?.data ?? raw;
   const list = Array.isArray(raw) ? raw
     : Array.isArray(raw?.registrations) ? raw.registrations
     : Array.isArray(raw?.items) ? raw.items
@@ -2260,11 +2264,12 @@ export const api = {
   },
 
   getCatalog: async (collection) => {
+    if (collection === 'subjects') return readAll(request, '/academic/catalog/subjects', {}, ['subjects', 'items', 'results']);
     return await request(`/academic/catalog/${collection}`);
   },
 
   getTeachingAssignments: async () => {
-    return await request('/academic/teaching-assignments');
+    return readAll(request, '/academic/teaching-assignments', {}, ['assignments', 'teaching_assignments', 'items', 'results']);
   },
 
   saveTeachingAssignment: async (assignment = {}) => {
@@ -2341,12 +2346,9 @@ export const api = {
   },
 
   getScoreSheetEntries: async (params = {}) => {
-    const query = new URLSearchParams(params).toString();
-    const res = await request(`/sims/score-sheets${query ? `?${query}` : ''}`);
-    const rows = Array.isArray(res) ? res : (res.scores || res.sheets || res.entries || res.items || res.data);
-    if (!Array.isArray(rows)) throw new Error("Invalid score sheet list response.");
+    const rows = await readAll(request, '/sims/score-sheets', params, ['scores', 'sheets', 'entries', 'items', 'score_sheets']);
     const detailed = await Promise.all(rows.map(async row => {
-      if (Array.isArray(row.scores) || row.student_id || row.studentId || !row.id) return row;
+      if (Array.isArray(row.scores) || row.student_id || row.studentId || row.entry?.student_id || !row.id) return row;
       const raw = await api.getScoreSheet(row.id);
       return raw.sheet || raw.score_sheet || raw.data || raw;
     }));
@@ -2692,7 +2694,7 @@ export const api = {
 
   getExamRegistrations: async (period) => {
     if (period && (!period.academic_year || !period.term)) throw new Error('Choose an academic year and term.');
-    return request('/exams/registrations' + (period ? '?' + new URLSearchParams(period) : ''), { cache: 'no-store' });
+    return readAll(request, '/exams/registrations', period, ['registrations', 'items', 'results']);
   },
 
   createExamRegistration: async (examData = {}) => {

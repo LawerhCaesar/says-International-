@@ -1,7 +1,7 @@
 import { portalForRole } from './recordRules.js';
 import { reportClass } from './terminalReportRecords.js';
 
-const text = value => String(value ?? '').trim().toLowerCase();
+const text = value => String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 const termKey = value => text(value).replace(/\s/g, '').replace(/^(1st|2nd|3rd)term$/, (_, n) => 'term' + n[0]).replace(/^term0*/, 'term');
 const yearKey = value => text(value).replace(/[\s/-]/g, '');
 const periodMatches = (row, scope) => termKey(row.term) === termKey(scope.term)
@@ -37,7 +37,7 @@ function sameClass(label, scope) {
 }
 
 export function canApproveScore(row) {
-  return !isPublished(row) && text(row?.status) === 'pending approval'
+  return !isPublished(row) && text(row?.status).replace(/[_-]+/g, ' ') === 'pending approval'
     && row.hasExamScore === true && !row.declineNote;
 }
 
@@ -49,6 +49,10 @@ function matchesRegistration(row, scope, student) {
   const sectionLabel = /^[a-z]$/.test(section) ? reportClass(row.classLevel).level + section : section;
   return sameClass(row.classLevel, scope)
     && (!reportClass(sectionLabel).section || sameClass(sectionLabel, scope));
+}
+
+export function hasRegistration(registrations, scope, student) {
+  return registrations.some(row => matchesRegistration(row, scope, student) && row.subjects?.length);
 }
 
 export function registeredForSubject(registrations, scope, student) {
