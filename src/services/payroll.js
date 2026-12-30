@@ -168,6 +168,19 @@ export async function readPayroll(period, view) {
   } else validateWorkspace(data, period);
   return data;
 }
+// Compare the saved terms by label because the server may reorder components.
+export function confirmedSalary(workspace, receipt, fields) {
+  const employee = workspace.staff.find(row => row.staff_id === fields.staff_id);
+  const profile = employee?.profile;
+  const matches = (saved, entered) => saved.length === entered.length &&
+    saved.every(item => entered.some(row => row.label === item.label && row.amount === item.amount));
+  if (workspace.version !== receipt.version || !profile || profile.basic !== fields.basic ||
+      profile.method !== fields.method || !matches(profile.allowances, fields.allowances) ||
+      !matches(profile.deductions, fields.deductions))
+    throw new Error('The refreshed payroll does not match the submitted salary terms.');
+  return employee;
+}
+
 export async function writePayroll(workspace, action, fields = {}) {
   const user = getAuthUser(),
     { period, version, run } = workspace;

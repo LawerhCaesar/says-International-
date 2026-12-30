@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   permitted,
+  confirmedSalary,
   validateWorkspace,
   validateLine,
   totals,
@@ -149,4 +150,16 @@ test('self reads use the active identity even for empty periods and never reques
     user.role=role;
     for(const view of ['self','annual','run']) await assert.rejects(readPayroll(period,view),/restricted/);
   }
+});
+
+test('salary confirmation requires the saved version and matching employee terms', () => {
+  const fields = { ...data.staff[0].profile, staff_id: 's1' };
+  const receipt = {version: data.version};
+  assert.equal(confirmedSalary(data, receipt, fields), data.staff[0]);
+  assert.throws(() => confirmedSalary(data, {version:'other'}, fields), /does not match/);
+  for (const change of [{staff_id:'s2'}, {basic:111}, {method:'bank'}, {allowances:line.allowances},
+      {deductions:line.deductions}]) {
+    assert.throws(() => confirmedSalary(data, receipt, {...fields, ...change}), /does not match/);
+  }
+  assert.throws(() => confirmedSalary({...data,staff:[{...data.staff[0],profile:null}]}, receipt, fields), /does not match/);
 });

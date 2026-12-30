@@ -64,6 +64,7 @@ try {
     if (action === 'profile') {
       assert.equal(body.basic, 330000);
       assert.equal(body.allowances[0].amount, 20000);
+      assert.equal(body.reason, person.profile ? 'Annual review' : 'Initial salary setup');
       person.profile = body;
     }
     if (action === 'prepare')
@@ -137,9 +138,23 @@ try {
   await click('+ Add allowance');
   await label('Description').fill('Transport');
   await label('Amount (GHS)').fill('200');
-  await label('Reason for change').fill('Synthetic setup');
+  assert.equal(await label('Reason (optional)').inputValue(), '');
   await click('Save salary terms');
-  await text('Changes saved.');
+  const confirmation = page.getByRole('status').filter({hasText:'Salary terms saved for Sample Employee from'});
+  await confirmation.waitFor();
+  assert.ok(requests.at(-2).endsWith('/profile'));
+  assert.ok(requests.at(-1).endsWith('/' + workspace.period));
+  await label('Employee').selectOption('staff-1');
+  assert.equal(await label('Basic salary (GHS)').inputValue(), '3300');
+  const beforeEdit = requests.length;
+  await click('Save salary terms');
+  assert.equal(await label('Reason for change').evaluate(input => input.validity.valueMissing), true);
+  assert.equal(requests.length, beforeEdit);
+  await label('Reason for change').fill('Annual review');
+  await click('Save salary terms');
+  await label('Basic salary (GHS)').waitFor({state:'detached'});
+  await confirmation.waitFor();
+  assert.equal(requests.filter(path => path.endsWith('/profile')).length, 2);
   await click('Continue to prepare & review');
   await click('Prepare draft');
   await click('Submit for approval');
@@ -233,10 +248,17 @@ try {
   }
   for (const status of [401,403]) {
     await page.route('**/payroll/me/**',route=>route.fulfill({status,json:{detail:'Denied'}}),{times:1});
+    if (status === 401) await page.evaluate(() => {
+      window.addEventListener('says_reauthenticate', () => { window.expiredSession = true; }, {once:true});
+    });
     await click('Refresh payroll');
-    await page.locator('.pr-error').waitFor();
+    if (status === 401) {
+      await page.waitForFunction(() => window.expiredSession && !localStorage.getItem('auth_user'));
+      await page.locator('.pr-workspace').waitFor({state:'detached'});
+    } else await page.locator('.pr-error').waitFor();
     assert.equal(await page.locator('.pr-paper,.pr-print-only').count(),0);
-    await click('Try again');
+    if (status === 401) await open('payroll-teacher','teacher');
+    else await click('Try again');
     await page.locator('.pr-paper').waitFor();
   }
   await page.evaluate(()=>{

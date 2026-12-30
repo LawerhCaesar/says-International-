@@ -23,6 +23,7 @@ import { requiresPayrollReturn } from '../../services/payrollRosterReview.mjs';
 import { getAuthUser, getAuthToken } from '../../services/api';
 import {
   canReadOwnSlip,
+  confirmedSalary,
   money,
   pesewas,
   permitted,
@@ -269,7 +270,7 @@ function Salary({ person, period, save }) {
       method,
       allowances: items('allowances'),
       deductions: items('deductions'),
-      reason: f.get('reason').trim(),
+      reason: f.get('reason').trim() || (profile === null ? 'Initial salary setup' : ''),
       ...(replace
         ? { destination: { provider: f.get('provider').trim(), account: f.get('account').trim() } }
         : {}),
@@ -325,8 +326,10 @@ function Salary({ person, period, save }) {
       <Items name="allowances" items={profile?.allowances || []} />
       <Items name="deductions" items={profile?.deductions || []} />
       <label>
-        Reason for change
-        <input name="reason" required maxLength={250} pattern=".*\S.*" />
+        {profile === null ? 'Reason (optional)' : 'Reason for change'}
+        <input name="reason" required={profile !== null} maxLength={250}
+          placeholder={profile === null ? 'Initial salary setup' : undefined}
+          pattern={profile === null ? undefined : '.*\\S.*'} />
       </label>
       <button className="pr-primary">Save salary terms</button>
     </form>
@@ -744,6 +747,11 @@ function Workspace({ role, self, initial }) {
     [busy, setBusy] = useState(false),
     [refresh, setRefresh] = useState(0);
   const lock = useRef(false);
+  const feedback = useRef(null);
+  useEffect(() => {
+    if (view === 'setup' && !busy && (notice || error))
+      feedback.current?.scrollIntoView({ block: 'center' });
+  }, [view, busy, notice, error, data]);
   const [year, month] = period.split('-');
   const currentYear = new Date().getUTCFullYear();
   const firstYear = Math.max(1000, Math.min(currentYear, Number(year)) - 10);
@@ -796,8 +804,15 @@ function Workspace({ role, self, initial }) {
       return;
     }
     try {
-      await writePayroll(data, action, payload);
+      const receipt = await writePayroll(data, action, payload);
       setData(null);
+      if (action === 'profile') {
+        const updated = await readPayroll(period, 'setup');
+        const employee = confirmedSalary(updated, receipt, payload);
+        setData(updated);
+        setNotice(`Salary terms saved for ${employee.name} from ${monthTitle(period)}.`);
+        return;
+      }
       const next = { submit: 'approval', approve: 'payment', return: 'run' }[action];
       if (next) setView(next);
       setNotice('Changes saved.');
@@ -892,7 +907,7 @@ function Workspace({ role, self, initial }) {
       <fieldset disabled={busy}>
         {!self && view !== 'overview' && <h2>{tabs[view]}</h2>}
         {error && (
-          <div className="pr-error" role="alert">
+          <div ref={feedback} className="pr-error" role="alert">
             <CircleAlert size={23} />
             <div>
               <strong>{data ? 'Check your entry' : 'Payroll unavailable'}</strong>
@@ -902,7 +917,7 @@ function Workspace({ role, self, initial }) {
           </div>
         )}
         {!error && (!data || busy || notice) && (
-          <p role="status">
+          <p ref={feedback} role="status">
             {busy ? 'Saving…' : data ? notice : 'Loading payroll…'}
           </p>
         )}
