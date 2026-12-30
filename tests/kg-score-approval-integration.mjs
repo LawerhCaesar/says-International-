@@ -11,6 +11,7 @@ const otherSection = {...student, id:'11111111-1111-4111-8111-000000000003',stud
   sub_class:section === 'A' ? 'Kindergarten 2B' : 'Kindergarten 2A'};
 const period = { academic_year: '2026/2027', term: 'Term 1' };
 const writes = [];
+let granted=true;
 let saved, available = false, visible = !subjectTeacher;
 async function session(view) {
   const page = await browser.newPage();
@@ -21,6 +22,10 @@ async function session(view) {
     let json = [];
     if (path === '/students') json = [student, secondStudent, otherSection];
     if (path === '/academic/settings') json = { academicYear: period.academic_year, academicTerm: period.term, classTestWeight: 50, examWeight: 50 };
+    if (path === '/academic/catalog/years') json=[period.academic_year];
+    if (path === '/academic/catalog/terms') json=[period.term];
+    if (path === '/academic/catalog/classes') json=['Kindergarten 2'];
+    if (path === '/academic/catalog/subclasses') json=['Kindergarten 2A','Kindergarten 2B'];
     if (path === '/academic/catalog/subjects') json = [{name:'Mathematics'}, {name:'French'}];
     if (path === '/academic/teaching-assignments') json = [{user_id:'teacher-test',classes:['KG 2'],subjects:[{name:'Mathematics'}, {name:'French'}]}];
     if (path === '/class-teachers/dashboard') json = {teacher:{full_name:'Test Teacher',class_assigned:'Kindergarten 2'}};
@@ -34,7 +39,7 @@ async function session(view) {
       && url.searchParams.get('term') === period.term) {
       const row = { ...period, student_id:student.id, class_level:'KG 2', sub_class:section };
       json = {data:{registrations:[second
-        ? {...row,id:'active',registered_subjects:[{subject_name:'Mathematics'}]}
+        ? {...row,id:'active',score_entry_ready:granted,score_entry_status:granted?'ready':'teaching_assignment_required',score_entry_subjects:granted?['Mathematics']:[],registered_subjects:[{subject_name:'Mathematics'},{subject_name:'French'}]}
         : {...row,id:'old',subjects:['French'],status:'Cancelled'}],pagination:{total:2}}};
     }
     if (path === '/sims/score-sheets/entry' && req.method() === 'POST') {
@@ -109,13 +114,20 @@ try {
   assert.ok(available);
   await teacher.getByRole('button',{name:'Score Sheet [Entry]',exact:false}).click();
   if (subjectTeacher) {
-    await teacher.getByText(/No subjects were returned for this learner/).waitFor();
+    await teacher.getByText(/review term enrolment, exam registration/).waitFor();
     assert.ok(await teacher.getByRole('button',{name:'Submit exam for approval'}).isDisabled());
     visible = true;
     await teacher.evaluate(() => window.dispatchEvent(new Event('focus')));
   }
   await teacher.waitForFunction(() => document.querySelector('[aria-label="Subject title"]')?.value === 'Mathematics');
   assert.deepEqual(await teacher.getByLabel('Subject title').locator('option').allTextContents(), ['Mathematics']);
+  granted=false;
+  await teacher.getByRole('button',{name:'Refresh registered subjects'}).click();
+  await teacher.getByText(/assign your teaching subjects/).waitFor();
+  assert.equal(await teacher.getByLabel('Subject title').locator('option',{hasText:'Mathematics'}).count(),0);
+  granted=true;
+  await teacher.getByRole('button',{name:'Refresh registered subjects'}).click();
+  await teacher.waitForFunction(() => document.querySelector('[aria-label="Subject title"]')?.value === 'Mathematics');
   for (const label of ['Arrival test','Class test 1','Class test 2','Class test 3']) await teacher.getByLabel(label,{exact:true}).fill('80');
   await teacher.getByLabel('Exam score',{exact:true}).fill('84');
   await teacher.getByRole('button',{name:'Submit exam for approval'}).click();

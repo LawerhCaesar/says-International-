@@ -584,3 +584,11 @@ test('concurrent bill submissions send one request, and invalid amounts cannot p
   await assert.rejects(api.persistPostedAcademicBills({items:[{details:'Fee',amount:1.555}]}),/two decimal/);
   assert.equal(count,1);
 });
+
+test('sub admins cannot submit teaching allocations', async () => {
+  setAuthUser({role:'sub_admin',id:'assistant'});
+  let calls=0;
+  globalThis.fetch=async()=>{calls++;return json({});};
+  await assert.rejects(api.setStaffAllocations('staff',[],[],'teacher'),{status:403});
+  assert.equal(calls,0);
+});

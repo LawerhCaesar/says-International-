@@ -12,7 +12,7 @@ try {
  await page.route('**/api/**',async route=>{
   const path=new URL(route.request().url()).pathname.split('/api/v1').pop();let data=[];
   if(path==='/exams/registrations')data=students.flatMap((s,i)=>(i ? ['Term 1'] : ['Term 1','Term 2']).map(term=>({
-    student_id:s.id,class_level:'KG 2',sub_class:'KG 2A',term,academic_year:'2026/2027',subjects:['Mathematics']
+    student_id:s.id,class_level:'KG 2',sub_class:'KG 2A',term,academic_year:'2026/2027',subjects:['Mathematics'],score_entry_ready:true,score_entry_status:'ready',score_entry_subjects:['Mathematics']
   })));
   if(path==='/exams/registrations' && new URL(route.request().url()).searchParams.has('term')) {
     const params=new URL(route.request().url()).searchParams;

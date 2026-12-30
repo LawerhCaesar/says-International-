@@ -1,3 +1,4 @@
+import {confirmBatch} from '../lib/examAllocation';
 import { ensureTermEnrolment, enrolmentPeriod } from '../lib/termEnrolment';
 import { findScoreEntry, matchesScoreEntry, isPublished, canApproveScore, scoreReviewKey, scoreSubjects, periodPlacement } from '../lib/scoreScope.js';
 import { classLabelMatches } from '../lib/classLabelMatch.js';
@@ -1817,6 +1818,8 @@ export function PortalDataProvider({ children, enabled = false }) {
           const mapped = staff.map(s => ({
             id: s.id || s.staffId || s.staff_id || s.staff_code,
             staffRecordId: s.id || '',
+            staff_code:s.staff_code, user_id:s.user_id, main_class:s.main_class,
+            teaching_assignments:s.teaching_assignments || [],
             userId: s.userId || s.user_id || '',
             staffId: s.staffId || s.staff_id || s.staff_code || '',
             name: s.name || s.fullName || s.full_name,
@@ -2477,19 +2480,21 @@ export function PortalDataProvider({ children, enabled = false }) {
     const period = { academic_year: input.academicYear, term: input.term };
     let rows;
     try {
-      rows = extractExamRegistrations(await api.getExamRegistrations(teacher ? period : undefined));
+      rows = extractExamRegistrations(await api.getExamRegistrations(teacher || input.students ? period : undefined));
     } catch {
       throw new Error('Registration was accepted but the roster could not be verified. Refresh the roster before registering again.');
     }
     mutationEpochRef.current += 1;
     setData(current => {
-      const otherPeriods = teacher ? current.examRegistrations.filter(row =>
+      const otherPeriods = teacher || input.students ? current.examRegistrations.filter(row =>
         row.academicYear !== input.academicYear || row.term !== input.term) : [];
       return { ...current, examRegistrations: [...rows, ...otherPeriods] };
     });
+    if (input.students) return confirmBatch(input,created,rows);
     const confirmed = created.map(item => rows.find(row => row.id === item.id && row.studentId === item.studentId
       && row.academicYear === input.academicYear && row.term === input.term
-      && row.subjects.some(name => input.subjects.includes(name))));
+      && !/cancel|inactive|deleted/i.test(row.status)
+      && input.subjects.every(name => row.subjects.includes(name))));
     if (confirmed.length !== expected || confirmed.some(row => !row))
       throw new Error('Registration was accepted but the server did not return all candidates with visible subjects. Do not register again. Ask the Head Admin to verify term enrolment, subclass and teacher assignments.');
     return confirmed;
@@ -2565,18 +2570,6 @@ export function PortalDataProvider({ children, enabled = false }) {
         mergeDirectoryAccount(list, profile);
         return { ...current, teacherDirectory: list };
       });
-    },
-    assignTeacherSubjects: async (assignment) => {
-      if (!assignment.userId) throw new Error('This teacher must be linked to a UAC account before assigning subjects.');
-      const response = await api.assignTeacherSubjects(assignment.userId, assignment.subjects);
-      const saved = response.assignment || response.data?.assignment;
-      if (!saved || String(saved.user_id) !== String(assignment.userId) || !Array.isArray(saved.subjects) || !Array.isArray(saved.classes)) throw new Error('The backend did not confirm the teacher subject assignment.');
-      const mapped = mapTeachingAssignment({ ...assignment, ...saved, userId: assignment.userId, classes: saved.classes, subjects: saved.subjects });
-      setData(current => ({ ...current,
-        teacherDirectory: current.teacherDirectory.map(t => String(t.userId) === String(assignment.userId) ? {...t, subject:saved.subjects.join(', ')} : t),
-        teachingAssignments: [mapped, ...(current.teachingAssignments || []).filter(t => !findTeachingAssignment([t], assignment))],
-      }));
-      return mapped;
     },
     academicSettings: data.academicSettings || INITIAL_DATA.academicSettings,
     updateAcademicSettings: async (newSettings) => {
@@ -3889,30 +3882,6 @@ export function PortalDataProvider({ children, enabled = false }) {
         }
       }));
       return { className: c, subClass: sc };
-    },
-    saveTeachingAssignment: async (assignment) => {
-      const saved = await api.saveTeachingAssignment(assignment);
-      const mapped = mapTeachingAssignment({
-        ...assignment,
-        ...(saved && typeof saved === 'object' ? saved : {}),
-        classes: assignment.classes,
-        subjects: assignment.subjects,
-        teacherName: assignment.teacherName,
-        staffId: assignment.staffId,
-        userId: assignment.userId,
-        role: assignment.role,
-        email: assignment.email,
-      });
-      if (!mapped) throw new Error('The database did not save this teaching assignment.');
-      setData((current) => {
-        const list = current.teachingAssignments || [];
-        const index = list.findIndex((item) => findTeachingAssignment([item], mapped));
-        const next = index >= 0
-          ? list.map((item, itemIndex) => (itemIndex === index ? { ...item, ...mapped } : item))
-          : [mapped, ...list];
-        return { ...current, teachingAssignments: next };
-      });
-      return mapped;
     },
     addSubject: async (newSubject) => {
       if (!newSubject) return;

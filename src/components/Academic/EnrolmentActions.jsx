@@ -1,3 +1,4 @@
+import { staffPairs } from '../../lib/examAllocation';
 import React, {useEffect, useRef, useState} from 'react';
 import {api, getAuthUser} from '../../services/api';
 import {bulkPayload, confirmVerification, reviewError, states} from '../../lib/enrolmentReview';
@@ -121,14 +122,10 @@ export function TeacherAssignments({options,scope,teachers,setup,onReload}) {
         if (saved.user_id!==user || saved.period_id!==options.period.id || saved.assignment_count!==assignments.length)
           throw new Error('Form assignment was not confirmed. Refresh to review.');
       } else {
-        const fresh = await api.getTeachingAssignments();
-        const pairs = rows => rows.filter(t=>t.user_id===user && t.class_level && t.subject)
-          .map(({class_level,subject})=>({class_level,subject}));
-        if (!fresh.some(t=>t.user_id===user && t.staff_record_id===teacher.staff_record_id) ||
-            JSON.stringify(pairs(fresh))!==JSON.stringify(pairs(teachers))) throw new Error('Teacher allocations changed. Refresh before editing.');
-        const saved = await api.setStaffAllocations(teacher.staff_record_id,[...pairs(fresh),{class_level:scope.class_level,subject}]);
-        if (!saved.teaching_assignments?.some(a=>a.class_level===scope.class_level && a.subject===subject))
-          throw new Error('Allocation was not confirmed. Refresh to review.');
+        const profile = await api.getAllocationProfile(teacher.staff_record_id);
+        const previous = staffPairs(profile);
+        await api.setStaffAllocations(teacher.staff_record_id,
+          [...previous,{class_level:scope.class_level,subject}],previous,user);
       }
       onReload(form?'Form teacher assignment saved.':'Teaching allocation saved.',false);
     } catch(err) {
