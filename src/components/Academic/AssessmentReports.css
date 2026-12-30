@@ -87,7 +87,7 @@
   border-color: #c5e3d9;
   color: #075f4d;
 }
-.terminal-sheet-stats--individual { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.terminal-sheet-stats--compact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .terminal-sheet-stats dd { font-size: 17px; }
 .terminal-sheet-remarks {
   display: grid;

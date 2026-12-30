@@ -44,7 +44,8 @@ try {
     });
     const text = await sheet.textContent();
     for (const value of ['OFFICIAL STUDENT END OF TERM REPORT','Kindergarten 2A','92%', '2027-01-12',reports[0].teacher_comment,reports[0].head_comment]) assert.ok(text.includes(value), value);
-    assert.deepEqual(await sheet.locator('.terminal-sheet-stats dd').allTextContents(), ['5','368','82','40','73.6','3 – Approaching Proficient']);
+    assert.deepEqual(await sheet.locator('.terminal-sheet-stats dt').allTextContents(), ['No. of subjects','Total score']);
+    assert.deepEqual(await sheet.locator('.terminal-sheet-stats dd').allTextContents(), ['5','368']);
     assert.doesNotMatch(text,/Subject code|SUB-0/);
     assert.equal(await sheet.locator('tbody tr').first().locator('td').nth(1).innerText(), '0');
     assert.equal(await sheet.locator('tbody tr').first().locator('td').nth(3).innerText(), '40');
