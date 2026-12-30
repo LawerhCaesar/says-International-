@@ -1003,7 +1003,7 @@ export function mergeStudentRecords(prev, incoming) {
     dob: incoming.dob || prev.dob,
     gender: incoming.gender || prev.gender,
     level: formatClassToBasic(incoming.level || prev.level),
-    classSection: incoming.classSection || prev.classSection || 'A',
+    classSection: incoming.classSection || prev.classSection || '',
     guardianName: blankGuardianText(incoming.guardianName) || blankGuardianText(prev.guardianName) || '',
     guardianEmail: incoming.guardianEmail || prev.guardianEmail,
     guardianPhone: resolveGuardianPhone(incoming, prev),
@@ -1089,7 +1089,11 @@ export function mapFeeFromApi(f = {}) {
   const status = f.status
     || (balance <= 0 && billedAmount > 0 ? 'Paid' : paidAmount > 0 ? 'Balance Due' : 'Not Paid');
   return {
-    id: f.id || f.fee_id || f.bill_id || `fee-${f.student_id || f.studentId || Date.now()}`,
+    bill_uuid:f.bill_uuid, invoice_number:f.invoice_number,
+    preparedById:f.prepared_by_id || f.billed_by_id || f.created_by_id,
+    classSection:f.classSection || f.class_section,
+    studentUuid:f.student_uuid || f.studentUuid,
+    id: f.invoice_id || f.fee_id || f.id || f.bill_id || `fee-${f.student_id || f.studentId || Date.now()}`,
     billId: f.bill_id || f.invoice_id || f.id || f.fee_id || '',
     studentId: f.studentId || f.student_id || f.student_code || f.student_id_code || '',
     studentName: f.studentName || f.student_name || f.full_name || f.learner || f.child || '',
@@ -2042,7 +2046,7 @@ export function PortalDataProvider({ children, enabled = false }) {
     if (!enabled) return;
     const changed = event => {
       if (event.type === 'storage' && event.key !== 'says_finance_changed') return;
-      if (portalForRole(getAuthUser()?.role) === 'accountant') refreshAccounts().catch(() => {});
+      if (['accountant','head_admin','sub_admin','parent','student'].includes(getAuthUser()?.role)) refreshAccounts().catch(() => {});
     };
     window.addEventListener('storage', changed);
     window.addEventListener('says_finance_changed', changed);
@@ -3594,7 +3598,7 @@ export function PortalDataProvider({ children, enabled = false }) {
         paymentDate: (feeRecord.paidAmount || 0) > 0 ? (feeRecord.paymentDate || new Date().toISOString().split('T')[0]) : null,
       }, ...(current.studentFees || [])],
     })),
-    postAcademicBill: async ({ studentId, studentName, classLevel, items, totalAmount, term, academicYear, targetStudents: requestedStudents, expectedCatalogueVersion, verifyCatalogue } = {}) => {
+    postAcademicBill: async ({ studentId, studentName, classLevel, items, totalAmount, term, academicYear, dueDate, targetStudents: requestedStudents, expectedCatalogueVersion } = {}) => {
       const current = dataRef.current || {};
       const amountToPost = Number(totalAmount) || 0;
       let targetStudents = [];
@@ -3616,7 +3620,7 @@ export function PortalDataProvider({ children, enabled = false }) {
       let persistResult = { posted: 0, skipped: 0, failed: 0, errors: [], postedStudentKeys: [] };
       try {
         persistResult = await api.persistPostedAcademicBills({
-          verifyCatalogue, expectedCatalogueVersion,
+          expectedCatalogueVersion,
           students: targetStudents.map(student => {
             const period = billingPeriod(student, current.semesterRegistrations, current.applications, settings);
             return { ...student, billingAcademicYear: academicYear || period.academicYear, billingTerm: term || period.term };
@@ -3627,17 +3631,19 @@ export function PortalDataProvider({ children, enabled = false }) {
           classLevel,
           academicYear: academicYear || settings.academicYear,
           billedBy: getUserFullName() || 'Accounts Office',
-          dueDate: settings.resumptionDate || '2026-09-15',
+          dueDate,
         });
       } catch (e) {
         persistResult = { posted: 0, skipped: 0, failed: Math.max(1, targetStudents.length), errors: [e.message], postedStudentKeys: [] };
         console.warn('Backend bill post fallback:', e);
       }
 
+      if (persistResult.failed && !persistResult.posted && !persistResult.skipped) await refreshBackendData().catch(console.warn);
       if ((persistResult.posted || 0) + (persistResult.skipped || 0) > 0) {
         try { localStorage.setItem('says_finance_changed', String(Date.now())); } catch { /* Polling still refreshes other tabs. */ }
         try {
           const fees = await refreshAccounts();
+          await refreshBackendData();
           const missing = (persistResult.billIds || []).filter(id => !fees.some(fee => [fee.id, fee.billId].some(reference => String(reference) === String(id))));
           if (missing.length) throw new Error(`The database confirmed bill(s) ${missing.join(', ')}, but /finance/fees does not include them. Backend reconciliation is required; do not post again.`);
         } catch (error) {
@@ -3650,13 +3656,13 @@ export function PortalDataProvider({ children, enabled = false }) {
       return persistResult;
     },
     fetchStudentLedger: async (studentId) => api.getStudentLedger(studentId),
-    postClassBillsBatch: async ({ classLevel, academicYear, term, excludeStudentIds, billTemplateId } = {}) => {
+    postClassBillsBatch: async ({ classLevel, classSection, academicYear, term, dueDate, excludeStudentIds, billTemplateId } = {}) => {
       const settings = (dataRef.current || {}).academicSettings || {};
       const result = await api.persistPostedAcademicBills({
-        classLevel,
-        academicYear: academicYear || settings.academicYear || '2025/2026',
+        classLevel, classSection,
+        academicYear: academicYear || settings.academicYear,
         term: term || 'Term 1',
-        useBatch: true,
+        useBatch: true, dueDate,
         excludeStudentIds,
         billTemplateId,
       });

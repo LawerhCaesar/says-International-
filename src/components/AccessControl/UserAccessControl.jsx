@@ -1,3 +1,4 @@
+import BillingAllocation from '../Finance/BillingAllocation';
 import { portalLink } from '../../lib/sessionVerification';
 import { validClassTeacherSelection } from '../../lib/classTeacherCatalog';
 import SchoolPrintHeader from '../School/SchoolPrintHeader';
@@ -171,7 +172,7 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
 
   const fetchBackendUsers = () => {
     const token = getAuthToken();
-    if (!token || !String(token).startsWith('eyJ')) {
+    if (!token) {
       setUsers([]);
       setBackendError('Sign in with a live database session to load accounts. Nothing is kept in this browser.');
       setIsLoadingUsers(false);
@@ -180,23 +181,11 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
 
     setIsLoadingUsers(true);
     ensureDemoClassTeacherAccounts();
-    api.getUsers()
+    return api.getUsers()
       .then(async (res) => {
         const backendList = extractBackendUsers(res).map(mapBackendUser).filter(Boolean);
-        const seeded = backendList.filter(isSeededDemoAccount);
-        const kept = backendList.filter((user) => !isSeededDemoAccount(user));
-        const failed = [];
-        for (const user of seeded) {
-          try {
-            await api.deleteUserAccount(user.id);
-          } catch (err) {
-            failed.push(user);
-          }
-        }
-        setUsers([...kept, ...failed]);
-        setBackendError(failed.length
-          ? 'Some old demo accounts are still in the database because this session could not delete them.'
-          : null);
+        setUsers(backendList.filter(user=>!isSeededDemoAccount(user)));
+        setBackendError(null);
       })
       .catch((err) => {
         console.warn('[UAC] Could not fetch users from the database:', err?.message || err);
@@ -938,7 +927,7 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
                             </span>
                             {(user.mainClass || user.assignedClass) && (
                               <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, fontWeight: 600 }}>
-                                🏫 {user.mainClass ? `Main class: ${user.mainClass}` : `Class: ${user.assignedClass}`}
+                                🏫 {user.mainClass ? `${user.role === 'sub_admin' ? 'Billing class' : 'Main class'}: ${user.mainClass}` : `Class: ${user.assignedClass}`}
                               </div>
                             )}
                           </td>
@@ -1568,6 +1557,12 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
                   </select>
                 </div>
               </div>
+
+              {adminRole === 'head_admin' && editingUser.role === 'sub_admin' &&
+                <BillingAllocation key={editingUser.id} userId={editingUser.id} onSaved={async value => {
+                  addAuditLog('Billing class assigned', editingUser.email, value);
+                  await fetchBackendUsers();
+                }} />}
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                 <div>

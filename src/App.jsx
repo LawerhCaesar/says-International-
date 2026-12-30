@@ -98,6 +98,13 @@ function AppRoutes() {
           user.adminRole = role;
           localStorage.setItem('says_admin_role', role);
         }
+        if (role === 'sub_admin') {
+          const profile = await api.getBillingProfile().catch(() => null);
+          if (seq !== generation || current !== getAuthToken()) return;
+          const assignment = profile?.role === role && (!profile.id || profile.id === user.id)
+            ? profile.main_class ?? profile.mainClass : null;
+          user.main_class = user.mainClass = assignment || '';
+        }
         if (JSON.stringify(user) !== JSON.stringify(previous)) setAuthUser(user);
         setSessionError('');
         setPrompt(false);

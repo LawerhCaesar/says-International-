@@ -1,25 +1,39 @@
+import {accountingList} from '../../services/accounting';
+import {unassigned} from '../../lib/billingChecks';
 import React, {useEffect, useRef, useState} from 'react';
-import {api, getAuthUser, request} from '../../services/api';
-import {billingClass, saveVerifiedRates, savedRateSource, rateProblem} from '../../lib/billingSetup';
+import {api, getAuthUser} from '../../services/api';
+import {billingClass, coversClass, saveVerifiedRates, savedRateSource, rateProblem} from '../../lib/billingSetup';
 
 export function useBillingSetup(academicYear, academicTerm, delegated) {
   const key = JSON.stringify([getAuthUser()?.id,academicYear,academicTerm,delegated]);
   const [state,setState] = useState({});
   const active = useRef(0);
-  const run = async (operation, message) => {
+  const run = async (operation, message, target) => {
     const token = ++active.current;
     setState(prev=>({key,busy:true,snapshot:prev.key===key ? prev.snapshot : undefined}));
     try {
-      const [snapshot,profile] = await Promise.all([operation(), delegated ? request('/users/me',{cache:'no-store'}) : null]);
+      const actor = delegated ? await api.getBillingProfile() : null;
+      if (token!==active.current) return;
+      if (delegated && (actor?.role!=='sub_admin' || (actor.id && String(actor.id)!==String(getAuthUser()?.id))))
+        throw new Error('Billing identity could not be verified. Sign in again.');
+      if (delegated && !billingClass(actor)) throw new Error(unassigned);
+      if (target && delegated && !coversClass(billingClass(actor),target)) throw new Error('Your billing allocation changed. Refresh billing setup.');
+      const [snapshot,catalog] = await Promise.all([operation(),api.getBillingCatalog()]);
       if (token!==active.current) return;
       if (snapshot.academicYear!==academicYear || snapshot.academicTerm!==academicTerm) throw new Error('Incorrect fee catalogue period.');
-      const actor = profile?.user || profile;
-      if (delegated && (actor?.role!=='sub_admin' || !actor.id || String(actor.id)!==String(getAuthUser()?.id)))
-        throw new Error('Billing identity could not be verified. Sign in again.');
-      setState({key,snapshot,allocation:delegated ? billingClass(actor) : undefined,message});
+      setState({key,catalog,snapshot,allocation:delegated ? billingClass(actor) : undefined,message});
       return snapshot;
     } catch(error) {
-      if (token===active.current) setState({key,error:error.message || 'Could not verify billing setup.'});
+      if (token===active.current && message && error.status===409) {
+        await reload();
+        if (token+1===active.current) setState(prev=>({...prev,error:error.message}));
+      } else if (token===active.current) {
+        const notice = error.message || 'Could not verify billing setup.';
+        if (message && error.status!==403 && error.status!==401) {
+          await reload();
+          if (token+1===active.current) setState(prev=>({...prev,message:notice}));
+        } else setState({key,error:notice});
+      }
     }
   };
   const reload = () => run(()=>api.getFeeTemplates({academicYear,academicTerm}));
@@ -30,7 +44,7 @@ export function useBillingSetup(academicYear, academicTerm, delegated) {
   },[key]);
   const current = state.key===key ? state : {busy:true};
   return {...current,reload,save:(classKey,rates)=>run(
-    ()=>saveVerifiedRates(api,current.snapshot,classKey,rates),'Saved and verified in the database · '+classKey)};
+    ()=>saveVerifiedRates({...api,incomeAccounts:()=>accountingList("accounts")},current.snapshot,classKey,rates),'Saved and verified in the database · '+classKey,classKey)};
 }
 
 export default function FeeTemplateSync({setup, blocked, classKey, rates, source, dirty, onLoaded}) {

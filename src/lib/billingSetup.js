@@ -1,3 +1,4 @@
+import {verifyIncomeAccounts} from './billingChecks.js';
 import { billCatalogueClass, resolveBillCatalogue } from './billCatalogue.js';
 import { canonicalSchoolClass } from './classLabelMatch.js';
 
@@ -6,15 +7,14 @@ export const allBillingClasses = 'All classes (Creche through Basic 9)';
 
 export function billingClass(user) {
   const value = String(user?.main_class ?? user?.mainClass ?? '').trim();
-  if (user?.role === 'sub_admin' && user.billing_all_classes === true && user.is_active !== false) return allBillingClasses;
+  if (user?.is_active === false) return '';
   return value === allBillingClasses ? '' : value;
 }
 
 export function coversClass(allocation, className) {
   const allowed = canonicalSchoolClass(allocation).toLowerCase();
   const target = canonicalSchoolClass(className).toLowerCase();
-  if (allocation === allBillingClasses)
-    return /^(creche|nursery [12]|kindergarten [12]|basic [1-9])[a-z]?$/.test(target);
+  if (allocation === allBillingClasses) return false;
   return !!allowed && (allowed === target || target.replace(/(\d)[a-z]$/, '$1') === allowed);
 }
 
@@ -26,7 +26,7 @@ export function learnerBillingClass(student) {
 
 export function savedRateSource(snapshot, classKey) {
   if (!snapshot?.version) return;
-  const level = classKey.replace(/(\d)\s*[a-d]$/i, '$1');
+  const level = classKey.replace(/(\d)\s*[a-z]$/i, '$1');
   try {
     return billCatalogueClass(snapshot, {level, classSection:classKey}, classKey);
   } catch {
@@ -38,6 +38,8 @@ export function rateProblem(rates) {
   if (!rates?.baseBill?.length) return 'Add compulsory fees.';
   const ids = new Set();
   for (const row of rates.baseBill) {
+    if (!row || typeof row.details!=='string') return 'Enter a description for each compulsory item.';
+    if (row.is_optional || row.isOptional || row.optional) return 'Move optional services out of compulsory fees.';
     if (!row.details?.trim() || !String(row.id || '').trim() || ids.has(row.id)) return 'Save distinct catalogue IDs for all compulsory fees.';
     ids.add(row.id);
     if (!['accountCode','account_code','accountName','account_name','accountId','account_id','billAccount']
@@ -56,13 +58,14 @@ function ordered(value) {
 const same = (a,b) => JSON.stringify(ordered(a))===JSON.stringify(ordered(b));
 
 export async function saveVerifiedRates(api, snapshot, classKey, rates) {
-  const {academicYear,academicTerm,version} = snapshot;
+  const {academicYear,academicTerm,version,...metadata} = snapshot;
   const baseBill = rates.baseBill.map(row=>({...row,id:row.id || crypto.randomUUID()}));
   const config = {...rates,baseBill};
   const issue = rateProblem(config);
   if (issue) throw new Error(issue);
+  verifyIncomeAccounts(config, await api.incomeAccounts());
   const receipt = await api.saveFeeTemplates({
-    academicYear,academicTerm,expectedVersion:version,
+    ...metadata,academicYear,academicTerm,expectedVersion:version,
     feeSchedule:{...snapshot.feeSchedule,[classKey]:config},
     stationerySchedule:snapshot.stationerySchedule
   });
@@ -89,9 +92,9 @@ export function postingProblem(snapshot, targets, periodFor, requested, rates, i
       const saved = snapshot.feeSchedule[key];
       const issue = rateProblem(saved);
       if (issue) return key + ' · ' + issue;
-      if (!individual && !same(saved.baseBill,rates.baseBill)) return 'Load or save the current rates for ' + key + '.';
+      if (!same(saved.baseBill,rates.baseBill)) return 'Load or save the current rates for ' + key + '.';
       const lines = rates.baseBill.map(item=>({details:item.details,amount:Number(item.amount),serviceId:item.id}));
-      resolveBillCatalogue(snapshot,student,requested,lines,individual);
+      resolveBillCatalogue(snapshot,student,requested,lines);
       if (!lines.some(line=>line.amount>0)) return 'Enter a positive bill total.';
     } catch (error) { return error.message; }
   }

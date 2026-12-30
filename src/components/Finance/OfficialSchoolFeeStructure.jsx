@@ -1,5 +1,6 @@
-import BillingAllocation from './BillingAllocation';
-import {allBillingClasses, learnerBillingClass, coversClass, postingProblem, savedRateSource} from '../../lib/billingSetup';
+import {useBillReadiness} from './useBillReadiness';
+import {duplicate,unassigned,preparedInvoice,schoolDueDate} from '../../lib/billingChecks';
+import {learnerBillingClass, coversClass, postingProblem, savedRateSource} from '../../lib/billingSetup';
 import FeeTemplateSync, {useBillingSetup} from './FeeTemplateSync';
 import { savedBillItems } from '../../lib/savedBillItems';
 import { csvExport } from '../../lib/accountingRules';
@@ -14,8 +15,7 @@ import ViewportModal from '../Modal/ViewportModal';
 import React, { useState, useEffect, useMemo } from 'react';
 import { Printer, CheckCircle2, DollarSign, BookOpen, Layers, Plus, Trash2, FileText, Send, X, UserCheck, Upload, Camera, User, Bus, Utensils, Award, CreditCard, Sparkles, ChevronRight, GraduationCap, Edit3, Save, Check, Users, CheckSquare, Square, RefreshCw, Search, ArrowRight } from 'lucide-react';
 import { SchoolLogoSVG } from '../Onboarding/OfficialApplicationForm';
-import { ALL_SUB_CLASSES, getMappedSubClasses } from '../../data/classStructure';
-import { usePortalData, formatClassToBasic, studentsAreSamePerson } from '../../data/PortalStore';
+import { usePortalData, studentsAreSamePerson } from '../../data/PortalStore';
 import { getAuthUser } from '../../services/api';
 import './OfficialSchoolFeeStructure.css';
 
@@ -77,526 +77,12 @@ export const GRADE_LEVEL_CATEGORIES = [
   }
 ];
 
-const CLASS_ALIAS = {
-  cr: 'creche', creche: 'creche',
-  n1: 'nursery1', nursery1: 'nursery1',
-  n2: 'nursery2', nursery2: 'nursery2',
-  kg1: 'kindergarten1', kindergarten1: 'kindergarten1',
-  kg2: 'kindergarten2', kindergarten2: 'kindergarten2',
-  grade1: 'basic1', primary1: 'basic1', b1: 'basic1', basic1: 'basic1',
-  grade2: 'basic2', primary2: 'basic2', b2: 'basic2', basic2: 'basic2',
-  grade3: 'basic3', primary3: 'basic3', b3: 'basic3', basic3: 'basic3',
-  grade4: 'basic4', primary4: 'basic4', b4: 'basic4', basic4: 'basic4',
-  grade5: 'basic5', primary5: 'basic5', b5: 'basic5', basic5: 'basic5',
-  grade6: 'basic6', primary6: 'basic6', b6: 'basic6', basic6: 'basic6',
-  grade7: 'basic7', jhs1: 'basic7', b7: 'basic7', basic7: 'basic7',
-  grade8: 'basic8', jhs2: 'basic8', b8: 'basic8', basic8: 'basic8',
-  grade9: 'basic9', jhs3: 'basic9', b9: 'basic9', basic9: 'basic9',
-};
-
-function compactClassToken(value) {
-  return String(value || '').toLowerCase().replace(/[().]/g, '').replace(/\s+/g, '').trim();
-}
-
-function extractStreamLetter(value) {
-  const raw = String(value || '').toLowerCase().trim();
-  if (!raw) return '';
-  const labelled = raw.match(/(?:section|stream|class)\s*([a-d])\b/);
-  if (labelled) return labelled[1];
-  const compact = compactClassToken(raw);
-  const digitLetter = compact.match(/[1-9]([a-d])$/);
-  if (digitLetter) return digitLetter[1];
-  if (/^[a-d]$/.test(compact)) return compact;
-  const trailing = compact.match(/([a-d])$/);
-  if (trailing && !/kindergarten|creche|nursery/.test(compact)) return trailing[1];
-  return '';
-}
-
-function canonicalClassBase(value) {
-  const formatted = formatClassToBasic(value || '');
-  let compact = compactClassToken(formatted).replace(/(\d)[a-d]$/i, '$1');
-  compact = compact.replace(/^kindergarten/, 'kg');
-  return CLASS_ALIAS[compact] || compact;
-}
-
-function studentMatchesSelectedClass(student, selectedSubLevel, { ignoreStream = false } = {}) {
-  if (!student) return false;
-  const target = String(selectedSubLevel || '').trim();
-  if (!target) return true;
-
-  const levelRaw = student.level || student.classLevel || student.class_level || student.applyingClass || student.currentClass || student.class || '';
-  const sectionRaw = student.classSection || student.class_section || student.section || student.subClass || student.sub_class || student.stream || '';
-  const combined = `${levelRaw} ${sectionRaw}`.trim();
-
-  const targetBase = canonicalClassBase(target);
-  const studentBase = canonicalClassBase(levelRaw) || canonicalClassBase(combined);
-  const targetStream = ignoreStream ? '' : extractStreamLetter(target);
-  const studentStream = extractStreamLetter(sectionRaw) || extractStreamLetter(levelRaw);
-
-  if (compactClassToken(combined) === compactClassToken(target)) return true;
-  if (targetBase && studentBase && targetBase === studentBase) {
-    if (!targetStream || ignoreStream) return true;
-    if (!studentStream) return true;
-    return studentStream === targetStream;
-  }
-  return false;
-}
-
 function studentRecordKey(student) {
   return String(student?.studentId || student?.id || student?.fullName || student?.studentName || '')
     .toLowerCase()
     .trim();
 }
 
-
-const makeBaseBill = (tuition, admission = 1000.00) => [
-  { details: 'ADMISSION FEE', amount: admission },
-  { details: 'TUITION FEE', amount: tuition },
-  { details: 'PTA DUES', amount: 15.00 },
-  { details: 'GNAPS DUES', amount: 20.00 },
-  { details: 'MAINTENANCE FEE', amount: 30.00 },
-  { details: 'FIRST AID LEVI', amount: 50.00 },
-  { details: 'TOILETRIES', amount: 60.00 },
-  { details: 'STUDENT\'S CARD SERVICE', amount: 125.00 },
-];
-
-const makeOptionalBills = (stationeryAmt = 500.00, subLevelName = '') => [
-  { id: 'opt_motivation', details: 'MOTIVATION LEVY', label: 'Motivation', amount: 150.00, enabled: true, icon: '🔥', description: 'Academic motivation & teaching incentive' },
-  { id: 'opt_bus', details: 'SCHOOL BUS TRANSPORT', label: 'Bus Service', amount: 600.00, enabled: true, icon: '🚌', description: 'Daily roundtrip school bus transit route' },
-  { id: 'opt_feeding', details: 'DAILY FEEDING & MID-DAY MEAL', label: 'Feeding / Lunch', amount: 450.00, enabled: true, icon: '🍲', description: 'Daily hot meal & mid-day refreshment' },
-  { id: 'opt_stationery', details: 'STATIONERY & BOOKS SET', label: 'Stationery Set', amount: stationeryAmt, enabled: true, icon: '📚', description: `${subLevelName || 'Official'} exercise & stationery pack` },
-  { id: 'opt_pickup_card', details: 'PICK UP CARD', label: 'Pick Up Card', amount: 50.00, enabled: true, icon: '🪪', description: 'Authorized parent pick-up card' },
-];
-
-const INITIAL_FEE_SCHEDULE = {
-  // --- NURSERY / CRECHE SUB-LEVELS ---
-  'Creche': {
-    levelCategory: 'nursery_creche',
-    subLevelName: 'Creche',
-    baseBill: makeBaseBill(1200.00),
-    optionalBills: makeOptionalBills(695.00, 'Creche'),
-    stationery: 695.00,
-    isBaby: true,
-  },
-  'Nursery 1': {
-    levelCategory: 'nursery_creche',
-    subLevelName: 'Nursery 1',
-    baseBill: makeBaseBill(1200.00),
-    optionalBills: makeOptionalBills(695.00, 'Nursery 1'),
-    stationery: 695.00,
-    isBaby: true,
-  },
-  'Nursery 2': {
-    levelCategory: 'nursery_creche',
-    subLevelName: 'Nursery 2',
-    baseBill: makeBaseBill(1200.00),
-    optionalBills: makeOptionalBills(1180.00, 'Nursery 2'),
-    stationery: 1180.00,
-    isBaby: true,
-  },
-
-  // --- KINDERGARTEN SUB-LEVELS ---
-  'Kindergarten 1': {
-    levelCategory: 'kindergarten',
-    subLevelName: 'Kindergarten 1 (KG 1)',
-    baseBill: makeBaseBill(1250.00),
-    optionalBills: makeOptionalBills(1205.00, 'Kindergarten 1'),
-    stationery: 1205.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Kindergarten 2': {
-    levelCategory: 'kindergarten',
-    subLevelName: 'Kindergarten 2 (KG 2)',
-    baseBill: makeBaseBill(1250.00),
-    optionalBills: makeOptionalBills(1205.00, 'Kindergarten 2'),
-    stationery: 1205.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-
-  // --- BASIC SCHOOL SUB-LEVELS (BASIC 1 TO 9 & A/B) ---
-  'Basic 1': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 1',
-    baseBill: makeBaseBill(1350.00),
-    optionalBills: makeOptionalBills(1365.00, 'Basic 1'),
-    stationery: 1365.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 2': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 2',
-    baseBill: makeBaseBill(1350.00),
-    optionalBills: makeOptionalBills(1115.00, 'Basic 2'),
-    stationery: 1115.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 3': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 3',
-    baseBill: makeBaseBill(1350.00),
-    optionalBills: makeOptionalBills(1115.00, 'Basic 3'),
-    stationery: 1115.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 4': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 4',
-    baseBill: makeBaseBill(1450.00),
-    optionalBills: makeOptionalBills(1040.00, 'Basic 4'),
-    stationery: 1040.00,
-    scienceSet: 190.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 5': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 5',
-    baseBill: makeBaseBill(1450.00),
-    optionalBills: makeOptionalBills(1040.00, 'Basic 5'),
-    stationery: 1040.00,
-    scienceSet: 190.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 6': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 6',
-    baseBill: makeBaseBill(1450.00),
-    optionalBills: makeOptionalBills(1040.00, 'Basic 6'),
-    stationery: 1040.00,
-    scienceSet: 190.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 7': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 7',
-    baseBill: makeBaseBill(1800.00),
-    optionalBills: makeOptionalBills(2090.00, 'Basic 7'),
-    stationery: 2090.00,
-    isBaby: false,
-  },
-  'Basic 8': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 8',
-    baseBill: makeBaseBill(1800.00),
-    optionalBills: makeOptionalBills(2090.00, 'Basic 8'),
-    stationery: 2090.00,
-    isBaby: false,
-  },
-  'Basic 9': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 9',
-    baseBill: makeBaseBill(1800.00),
-    optionalBills: makeOptionalBills(2090.00, 'Basic 9'),
-    stationery: 2090.00,
-    isBaby: false,
-  },
-
-  'Basic 1A': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 1A',
-    baseBill: makeBaseBill(1350.00),
-    optionalBills: makeOptionalBills(1365.00, 'Basic 1A'),
-    stationery: 1365.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 1B': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 1B',
-    baseBill: makeBaseBill(1350.00),
-    optionalBills: makeOptionalBills(1365.00, 'Basic 1B'),
-    stationery: 1365.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 2A': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 2A',
-    baseBill: makeBaseBill(1350.00),
-    optionalBills: makeOptionalBills(1115.00, 'Basic 2A'),
-    stationery: 1115.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 2B': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 2B',
-    baseBill: makeBaseBill(1350.00),
-    optionalBills: makeOptionalBills(1115.00, 'Basic 2B'),
-    stationery: 1115.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 3A': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 3A',
-    baseBill: makeBaseBill(1350.00),
-    optionalBills: makeOptionalBills(1115.00, 'Basic 3A'),
-    stationery: 1115.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 3B': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 3B',
-    baseBill: makeBaseBill(1350.00),
-    optionalBills: makeOptionalBills(1115.00, 'Basic 3B'),
-    stationery: 1115.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 4A': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 4A',
-    baseBill: makeBaseBill(1450.00),
-    optionalBills: makeOptionalBills(1040.00, 'Basic 4A'),
-    stationery: 1040.00,
-    scienceSet: 190.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 4B': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 4B',
-    baseBill: makeBaseBill(1450.00),
-    optionalBills: makeOptionalBills(1040.00, 'Basic 4B'),
-    stationery: 1040.00,
-    scienceSet: 190.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 5A': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 5A',
-    baseBill: makeBaseBill(1450.00),
-    optionalBills: makeOptionalBills(1040.00, 'Basic 5A'),
-    stationery: 1040.00,
-    scienceSet: 190.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 5B': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 5B',
-    baseBill: makeBaseBill(1450.00),
-    optionalBills: makeOptionalBills(1040.00, 'Basic 5B'),
-    stationery: 1040.00,
-    scienceSet: 190.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 6A': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 6A',
-    baseBill: makeBaseBill(1450.00),
-    optionalBills: makeOptionalBills(1040.00, 'Basic 6A'),
-    stationery: 1040.00,
-    scienceSet: 190.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 6B': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 6B',
-    baseBill: makeBaseBill(1450.00),
-    optionalBills: makeOptionalBills(1040.00, 'Basic 6B'),
-    stationery: 1040.00,
-    scienceSet: 190.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 7A': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 7A',
-    baseBill: makeBaseBill(1800.00),
-    optionalBills: makeOptionalBills(2090.00, 'Basic 7A'),
-    stationery: 2090.00,
-    isBaby: false,
-  },
-  'Basic 7B': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 7B',
-    baseBill: makeBaseBill(1800.00),
-    optionalBills: makeOptionalBills(2090.00, 'Basic 7B'),
-    stationery: 2090.00,
-    isBaby: false,
-  },
-  'Basic 8A': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 8A',
-    baseBill: makeBaseBill(1800.00),
-    optionalBills: makeOptionalBills(2090.00, 'Basic 8A'),
-    stationery: 2090.00,
-    isBaby: false,
-  },
-  'Basic 8B': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 8B',
-    baseBill: makeBaseBill(1800.00),
-    optionalBills: makeOptionalBills(2090.00, 'Basic 8B'),
-    stationery: 2090.00,
-    isBaby: false,
-  },
-  'Basic 9A': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 9A',
-    baseBill: makeBaseBill(1800.00),
-    optionalBills: makeOptionalBills(2090.00, 'Basic 9A'),
-    stationery: 2090.00,
-    isBaby: false,
-  },
-  'Basic 9B': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Basic 9B',
-    baseBill: makeBaseBill(1800.00),
-    optionalBills: makeOptionalBills(2090.00, 'Basic 9B'),
-    stationery: 2090.00,
-    isBaby: false,
-  },
-  'Grade 1': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Grade 1 (Basic 1)',
-    baseBill: makeBaseBill(1350.00),
-    optionalBills: makeOptionalBills(1365.00, 'Grade 1'),
-    stationery: 1365.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Grade 2': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Grade 2 (Basic 2)',
-    baseBill: makeBaseBill(1350.00),
-    optionalBills: makeOptionalBills(1115.00, 'Grade 2'),
-    stationery: 1115.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Grade 3': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Grade 3 (Basic 3)',
-    baseBill: makeBaseBill(1350.00),
-    optionalBills: makeOptionalBills(1115.00, 'Grade 3'),
-    stationery: 1115.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Grade 4': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Grade 4 (Basic 4)',
-    baseBill: makeBaseBill(1450.00),
-    optionalBills: makeOptionalBills(1040.00, 'Grade 4'),
-    stationery: 1040.00,
-    scienceSet: 190.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Grade 5': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Grade 5 (Basic 5)',
-    baseBill: makeBaseBill(1450.00),
-    optionalBills: makeOptionalBills(1040.00, 'Grade 5'),
-    stationery: 1040.00,
-    scienceSet: 190.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Grade 6': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Grade 6 (Basic 6)',
-    baseBill: makeBaseBill(1450.00),
-    optionalBills: makeOptionalBills(1040.00, 'Grade 6'),
-    stationery: 1040.00,
-    scienceSet: 190.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Grade 7': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Grade 7 (JHS 1)',
-    baseBill: makeBaseBill(1800.00),
-    optionalBills: makeOptionalBills(2090.00, 'Grade 7 / JHS 1'),
-    stationery: 2090.00,
-    isBaby: false,
-  },
-  'Grade 8': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Grade 8 (JHS 2)',
-    baseBill: makeBaseBill(1800.00),
-    optionalBills: makeOptionalBills(2090.00, 'Grade 8 / JHS 2'),
-    stationery: 2090.00,
-    isBaby: false,
-  },
-  'Grade 9': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Grade 9 (JHS 3)',
-    baseBill: makeBaseBill(1800.00),
-    optionalBills: makeOptionalBills(2090.00, 'Grade 9 / JHS 3'),
-    stationery: 2090.00,
-    isBaby: false,
-  },
-
-  // Compatibility aliases
-  'Creche / Nursery 1': {
-    levelCategory: 'nursery_creche',
-    subLevelName: 'Creche / Nursery 1',
-    baseBill: makeBaseBill(1200.00),
-    optionalBills: makeOptionalBills(695.00, 'Creche / Nursery 1'),
-    stationery: 695.00,
-    isBaby: true,
-  },
-  'Kindergarten 1 & 2': {
-    levelCategory: 'kindergarten',
-    subLevelName: 'Kindergarten 1 & 2',
-    baseBill: makeBaseBill(1250.00),
-    optionalBills: makeOptionalBills(1205.00, 'Kindergarten'),
-    stationery: 1205.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic One': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Grade 1 (Basic 1)',
-    baseBill: makeBaseBill(1350.00),
-    optionalBills: makeOptionalBills(1365.00, 'Grade 1'),
-    stationery: 1365.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Basic 2 & 3': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Grade 2 & 3',
-    baseBill: makeBaseBill(1350.00),
-    optionalBills: makeOptionalBills(1115.00, 'Grade 2 & 3'),
-    stationery: 1115.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'Upper Primary (Basic 4 - 6)': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Grade 4 - 6',
-    baseBill: makeBaseBill(1450.00),
-    optionalBills: makeOptionalBills(1040.00, 'Upper Primary'),
-    stationery: 1040.00,
-    scienceSet: 190.00,
-    ucmas: 295.00,
-    isBaby: false,
-  },
-  'JHS (Junior High School)': {
-    levelCategory: 'basic_school',
-    subLevelName: 'Grade 7 - 9 (JHS)',
-    baseBill: makeBaseBill(1800.00),
-    optionalBills: makeOptionalBills(2090.00, 'JHS'),
-    stationery: 2090.00,
-    isBaby: false,
-  },
-};
 
 const INITIAL_STATIONERY_SCHEDULE = [
   { classLevel: 'Creche', category: 'nursery_creche', label: 'Creche', amount: 695.00, itemsCount: 8, notes: 'Drawing pads, jumbo crayons, playdough & stationery kit' },
@@ -621,9 +107,7 @@ function money(n) {
 
 function cloneClassSchedule(schedule, key) {
   const baseKey = String(key || '').replace(/\s*[AB]$/i, '');
-  const source = (schedule && (schedule[key] || schedule[baseKey] || schedule[`${baseKey}A`]))
-    || INITIAL_FEE_SCHEDULE[key]
-    || INITIAL_FEE_SCHEDULE[baseKey]
+  const source = (schedule && (schedule[key] || schedule[baseKey]))
     || { baseBill: [], optionalBills: [] };
   return JSON.parse(JSON.stringify(source));
 }
@@ -633,46 +117,18 @@ function patchClassSchedule(prev, key, updater) {
   return { ...prev, [key]: updater(cloneClassSchedule(prev, key)) };
 }
 
-function loadFeeSchedule() {
-  let saved = {};
-  try {
-    const raw = localStorage.getItem('official_fee_schedule');
-    saved = raw ? JSON.parse(raw) : {};
-  } catch {
-    saved = {};
-  }
-  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) saved = {};
-  const merged = { ...INITIAL_FEE_SCHEDULE };
-  Object.keys(saved).forEach((k) => {
-    const src = saved[k] || {};
-    const fallback = INITIAL_FEE_SCHEDULE[k] || {};
-    merged[k] = {
-      ...fallback,
-      ...src,
-      baseBill: Array.isArray(src.baseBill) ? src.baseBill : (fallback.baseBill || []),
-      optionalBills: Array.isArray(src.optionalBills) ? src.optionalBills : (fallback.optionalBills || []),
-    };
-  });
-  Object.keys(INITIAL_FEE_SCHEDULE).forEach((k) => {
-    if (saved[k]) return;
-    const baseKey = k.replace(/\s*[AB]$/i, '');
-    if (baseKey !== k && saved[baseKey]) {
-      merged[k] = JSON.parse(JSON.stringify(saved[baseKey]));
-    }
-  });
-  return merged;
-}
-
 export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole } = {}) {
   const portalData = usePortalData();
   const onboardedStudents = portalData?.onboardedStudents || [];
-  const studentFees = portalData?.studentFees || [];
+  const delegated = getAuthUser()?.role === 'sub_admin' || adminRole === 'sub_admin';
+  const studentFees = useMemo(() => (portalData?.studentFees || []).filter(row =>
+    !delegated || !row.preparedById || row.preparedById === getAuthUser()?.id),[portalData?.studentFees,delegated]);
   const periodForStudent = student => billingPeriod(student || {}, portalData?.semesterRegistrations || [], portalData?.applications || [], portalData?.academicSettings || {});
   const periodLabel = student => billingPeriodLabel(periodForStudent(student));
   const resolvedAdminRole = adminRole || (typeof window !== 'undefined' ? localStorage.getItem('says_admin_role') : '') || '';
   const canCancelPostedBill = ['head_admin', 'super_admin'].includes(String(getAuthUser()?.role || resolvedAdminRole).toLowerCase());
 
-  const [legacyRates] = useState(loadFeeSchedule);
+
   const [drafts, setDrafts] = useState(() => {
     try { return JSON.parse(localStorage.getItem('billing_rate_drafts_v1')) || {}; }
     catch { return {}; }
@@ -776,14 +232,6 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
   };
 
   // Active Category & SubLevels — same class chips for bulk, single, and rates/schedule
-  const activeCategoryObj = GRADE_LEVEL_CATEGORIES.find(c => c.id === selectedGradeCategory) || GRADE_LEVEL_CATEGORIES[0];
-  const activeSubLevels = activeCategoryObj.subLevels;
-
-  // Active Class Data Lookup
-  const selectedClassKey = selectedSubLevel || activeSubLevels[0]?.id || 'Creche';
-  const baseClassKey = (selectedClassKey || '').replace(/\s*[AB]$/i, '');
-  const activeSubLevelDisplay = selectedClassKey;
-
   const roster = useMemo(() => {
     const fromRoster = (onboardedStudents || []).map((s) => ({ ...s, _source: 'roster' }));
     const fromFees = (studentFees || []).map((f) => ({
@@ -819,8 +267,6 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
       !/inactive|withdraw|suspend|cancel|archived/i.test(student.status || ''));
   }, [onboardedStudents, studentFees]);
 
-  const delegated = getAuthUser()?.role === 'sub_admin' || adminRole === 'sub_admin';
-  const [allocationOpen,setAllocationOpen] = useState(false);
   const [posting,setPosting] = useState(false);
   const postingLock = React.useRef(false);
   const [chosenPeriod,setChosenPeriod] = useState('');
@@ -836,20 +282,41 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
   // A delegated session starts on its verified class, including sections
   // that have no preset button (for example Kindergarten 1B).
   const assignment = delegated ? setup.allocation : undefined;
-  const schoolWide = assignment === allBillingClasses;
-  const assignedCategory = GRADE_LEVEL_CATEGORIES.find(category =>
-    assignment && category.subLevels.some(sub => canonicalClassBase(sub.id) === canonicalClassBase(assignment)));
-  const assignedLevels = assignedCategory?.subLevels.filter(sub => coversClass(assignment, sub.id)) || [];
-  const needsSection = assignedCategory && !assignedLevels.length;
+  useEffect(()=>{
+    if (delegated && assignment) portalData.refreshAccounts().catch(()=>{});
+  },[assignment,delegated]);
+  const categories = useMemo(()=>GRADE_LEVEL_CATEGORIES.map(cat=>{
+    const options = (setup.catalog || []).filter(row=>(
+      /nursery|creche/i.test(row.name)?'nursery_creche':/^(kg|kindergarten)/i.test(row.name)?'kindergarten':'basic_school'
+    )===cat.id).flatMap(row=>[row.name,...row.sections]);
+    return {...cat,subLevels:options.filter(id=>!delegated || coversClass(assignment,id))
+      .map(id=>cat.subLevels.find(sub=>sub.id===id) || {id,label:id})};
+  }).filter(cat=>cat.subLevels.length),[setup.catalog,assignment,delegated]);
+  const activeCategoryObj = categories.find(cat=>cat.id===selectedGradeCategory) || categories[0] || GRADE_LEVEL_CATEGORIES[0];
+  const activeSubLevels = categories.length ? activeCategoryObj.subLevels : [];
+  const selectedClassKey = selectedSubLevel;
+  const baseClassKey = selectedClassKey.replace(/(\d)[a-z]$/i,'$1');
+  const activeSubLevelDisplay = selectedClassKey;
+  const assignedCategory = categories.find(cat=>cat.subLevels.some(sub=>sub.id===assignment));
+
+  const allowedClasses = (setup.catalog || []).filter(row=>!delegated || coversClass(assignment,row.name));
+  const allowedSections = (setup.catalog || []).flatMap(row=>row.sections).filter(name=>!delegated || coversClass(assignment,name));
   const lastAssignment = React.useRef('');
   useEffect(() => {
     if (setup.busy) return;
-    if (!assignedCategory) { lastAssignment.current = ''; return; }
+    if (!assignedCategory) {
+      lastAssignment.current = '';
+      if (!delegated && categories.length && !activeSubLevels.some(sub=>sub.id===selectedSubLevel)) {
+        setSelectedGradeCategory(activeCategoryObj.id);
+        setSelectedSubLevel(activeSubLevels[0].id);
+      }
+      return;
+    }
     if (lastAssignment.current === assignment) return;
     lastAssignment.current = assignment;
-    const first = assignedLevels.find(sub => liveClassStudents.some(student => studentMatchesSelectedClass(student, sub.id)));
+
     setSelectedGradeCategory(assignedCategory.id);
-    setSelectedSubLevel(first?.id || assignedLevels[0]?.id || assignment);
+    setSelectedSubLevel(assignment);
     setPreparingStudentBill(null);
     setIsPostingModalOpen(false);
   }, [assignment, assignedCategory, setup.busy, liveClassStudents]);
@@ -857,7 +324,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
   // Live roster for the selected class — same set used for print, bulk post, and the billing table.
   const studentsForSelectedClass = useMemo(() => {
     return liveClassStudents
-      .filter((student) => studentMatchesSelectedClass(student, selectedSubLevel || selectedClassKey))
+      .filter((student) => coversClass(selectedClassKey,learnerBillingClass(student)))
       .sort((a, b) => getStudentFullName(a).localeCompare(getStudentFullName(b)));
   }, [liveClassStudents, selectedSubLevel, selectedClassKey]);
 
@@ -940,9 +407,18 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
   // from the same response. Only explicit edits override that response.
   const scope = JSON.stringify([getAuthUser()?.id, period.academicYear, period.term]);
   const savedRates = setup.snapshot?.feeSchedule || {};
-  const source = savedRateSource(setup.snapshot, selectedClassKey);
+  const [dueDates,setDueDates] = useState({});
+  const dueDate = dueDates[scope] ?? schoolDueDate(portalData.academicSettings,period.academicYear,period.term);
+  const selectedLearner = activeBillingView==='single_student' ? preparingStudentBill : null;
+  const checkLevels = selectedLearner ? [selectedClassKey] :
+    [...new Set([selectedClassKey,...includedWholeClassForPrint.map(learnerBillingClass)])];
+  const readiness = useBillReadiness(period.academicYear,period.term,checkLevels,
+    selectedLearner?.studentUuid || selectedLearner?.id, setup.snapshot,
+    !!setup.snapshot && !setup.busy && (!delegated || coversClass(assignment,selectedClassKey)),
+    ()=>portalData.refreshBackendData?.());
+  const source = readiness.source || savedRateSource(setup.snapshot, selectedClassKey);
   const draft = drafts[scope]?.[selectedClassKey];
-  const defaults = { ...legacyRates, ...savedRates };
+  const defaults = { ...savedRates };
   if (source) defaults[selectedClassKey] = savedRates[source];
   const feeSchedule = { ...defaults, ...drafts[scope] };
   const setSharedFeeSchedule = update => setDrafts(current => {
@@ -961,14 +437,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     return { ...current, [scope]: changes };
   });
 
-  const sharedClassData = feeSchedule[selectedClassKey]
-    || feeSchedule[baseClassKey]
-    || feeSchedule[`${baseClassKey}A`]
-    || feeSchedule[baseClassKey.replace(/Basic\s*/i, 'Grade ')]
-    || INITIAL_FEE_SCHEDULE[selectedClassKey]
-    || INITIAL_FEE_SCHEDULE[baseClassKey]
-    || feeSchedule['Creche']
-    || { baseBill: [], optionalBills: [] };
+  const sharedClassData = feeSchedule[selectedClassKey] || { baseBill: [], optionalBills: [] };
 
   const studentDraftKey = activeBillingView === 'single_student' && preparingStudentBill
     ? `${preparingStudentBill.id || preparingStudentBill.studentId}:${selectedClassKey}:${periodLabel(preparingStudentBill)}` : '';
@@ -986,13 +455,13 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
 
   const allocationIssue = delegated && !coversClass(setup.allocation,selectedClassKey);
   const setupIssue = !portalData.lastSyncedAt || portalData.showingCachedData || portalData.syncErrors?.settingsRes ? 'Refresh the school settings before posting.' : posting ? 'Posting bills…' : setup.busy ? 'Checking billing setup…' : setup.error ||
-    (allocationIssue ? 'Ask Head Admin to allocate this billing class.' : '');
-  const checkTargets = (targets,rates,individual,requested=selectedClassKey) => setupIssue ||
+    (allocationIssue ? 'Ask Head Admin to allocate this billing class.' : !activeSubLevels.some(row=>row.id===selectedClassKey) ? 'Choose an active billing class.' : '');
+  const checkTargets = (targets,rates,individual,requested=selectedClassKey) => setupIssue || readiness.issue || (!dueDate && "Enter the verified bill due date.") ||
     postingProblem(setup.snapshot,targets,periodForStudent,requested,rates,individual,setup.allocation);
   const bulkIssue = checkTargets(includedWholeClassForPrint,sharedClassData,false);
   const singleIssue = preparingStudentBill ? checkTargets([preparingStudentBill],activeClassData,!!studentBillDrafts[studentDraftKey]) : '';
   const currentIssue = studentDraftKey ? singleIssue : bulkIssue;
-  const advancedBlocked = !!setupIssue || !setup.snapshot?.version ||
+  const advancedBlocked = !!readiness.issue || !!setupIssue || !setup.snapshot?.version ||
     !!postingProblem(setup.snapshot,[{level:baseClassKey,classSection:selectedClassKey}],()=>period,
       selectedClassKey,sharedClassData,false,setup.allocation);
   const openRates = () => {
@@ -1016,19 +485,14 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
   };
 
   const submitIncludedBills = async options => {
-    const targets = options.targetStudents.filter(student =>
-      !studentSavedBills(studentFees, student, periodForStudent(student)).some(fee =>
-        fee.term && Number(fee.billedAmount ?? fee.billed_amount) > 0 && !/cancel|void|revers/i.test(fee.status || '')));
-    const existing = options.targetStudents.length - targets.length;
-    const result = targets.length
-      ? await portalData.postAcademicBill({ ...options, verifyCatalogue: options.studentId ? "individual" : true, targetStudents: targets })
-      : { posted: 0, skipped: 0, failed: 0 };
-    const skipped = existing + (result.skipped || 0);
+    const result = await portalData.postAcademicBill({ ...options, dueDate, academicYear:period.academicYear, term:period.term });
+    const skipped = result.skipped || 0;
+    if (result.failed) await setup.reload();
     if (result.failed || result.reconciliationPending || !result.posted) {
       const notice = [
         result.reconciliationPending ? 'Ledger confirmation pending. Do not repost.' : (result.posted || 0) + ' bill(s) confirmed.',
-        skipped && skipped + ' already billed for this term. No duplicate posted.',
-        result.failed && result.failed + ' failed or awaiting reconciliation.',
+        !options.studentId && skipped && skipped + ' already billed for this term. No duplicate posted.',
+        options.studentId && skipped && duplicate,
         result.errors?.[0] || (!skipped && !result.posted && 'No eligible students selected.'),
       ].filter(Boolean).join(' ');
       setPostBillSuccessData(null);
@@ -1058,7 +522,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     });
     if (!persist) return;
     setPostBillSuccessData({
-      totalAmount: totalToPost,
+      totalAmount: persist.totalAmountBilled,
       compulsoryCount: allItemsToPost.length,
       optionalCount: optionalItemsToPost.length,
       scopeLabel: `Class ${selectedSubLevel} (${persist.posted} Students)`,
@@ -1071,7 +535,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
       databaseFailed: Number(persist.failed) || 0,
       databaseError: persist.errors?.[0] || '',
     });
-    setSuccessMsg(`⚡ Bulk Posted Academic Bill of GHS ${totalToPost.toFixed(2)} to ${persist.posted} students in ${selectedSubLevel}${persist.posted ? ' and saved to the database' : ''}${persist.skipped ? ` (${persist.skipped} already billed for this term)` : ''}.`);
+    setSuccessMsg(`⚡ Bulk Posted Academic Bill of GHS ${persist.totalAmountBilled.toFixed(2)} to ${persist.posted} students in ${selectedSubLevel}${persist.posted ? ' and saved to the database' : ''}${persist.skipped ? ` (${persist.skipped} already billed for this term)` : ''}.`);
     setTimeout(() => setSuccessMsg(''), 7000);
   };
 
@@ -1098,7 +562,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     });
     if (!persist) return;
     setPostBillSuccessData({
-      totalAmount: totalToPost,
+      totalAmount: persist.totalAmountBilled,
       compulsoryCount: allItemsToPost.length,
       optionalCount: optionalItemsToPost.length,
       scopeLabel: sFullName,
@@ -1112,7 +576,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
       databaseFailed: Number(persist.failed) || 0,
       databaseError: persist.errors?.[0] || '',
     });
-    setSuccessMsg(`⚡ Single Posted Academic Bill of GHS ${totalToPost.toFixed(2)} to ${sFullName}${persist.posted ? ' and saved to the database' : ''}${persist.skipped ? ' (already billed for this term)' : ''}.`);
+    setSuccessMsg(`⚡ Single Posted Academic Bill of GHS ${persist.totalAmountBilled.toFixed(2)} to ${sFullName}${persist.posted ? ' and saved to the database' : ''}${persist.skipped ? ' (already billed for this term)' : ''}.`);
     setTimeout(() => setSuccessMsg(''), 7000);
   };
 
@@ -1155,7 +619,11 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
   const totalOptionalActive = 0; // Initial ledger charges are compulsory only.
   const classBillPerStudent = money(totalBase + totalOptionalActive);
 
-  const amountForStudent = student => studentBillAmount(studentFees, student, periodForStudent(student), classBillPerStudent);
+  const amountForStudent = student => {
+    const source = savedRateSource(setup.snapshot,learnerBillingClass(student));
+    const quote = source ? savedRates[source].baseBill.reduce((sum,row)=>sum+money(row.amount),0) : classBillPerStudent;
+    return studentBillAmount(studentFees,student,periodForStudent(student),quote);
+  };
   const includedBillAmounts = includedStudentsForClass.map(amountForStudent);
   const classBillingTotal = includedBillAmounts.reduce((sum, amount) => sum + amount, 0);
   const uniformBillAmount = includedBillAmounts.length && includedBillAmounts.every(amount => amount === includedBillAmounts[0])
@@ -1164,9 +632,9 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
   // Handle Category Change (Auto-selects first sub-level in category)
   const handleCategoryChange = (categoryId) => {
     setSelectedGradeCategory(categoryId);
-    const cat = GRADE_LEVEL_CATEGORIES.find(c => c.id === categoryId);
+    const cat = categories.find(c => c.id === categoryId);
     if (cat && cat.subLevels.length > 0) {
-      setSelectedSubLevel(delegated && !schoolWide ? assignedLevels[0]?.id || assignment : cat.subLevels[0].id);
+      setSelectedSubLevel(cat.subLevels[0].id);
     }
     if (preparingStudentBill) {
       setPreparingStudentBill(null);
@@ -1182,29 +650,11 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     setPreparingStudentBill(student);
     setActiveBillingView('single_student');
 
-    const formatted = formatClassToBasic(student.level || student.classLevel || selectedSubLevel || 'Basic 1');
-    const baseLevel = formatted.replace(/\s*[AB]$/i, '');
-    const compact = baseLevel.toLowerCase();
-    const stream = extractStreamLetter(student.classSection || student.subClass || student.section || formatted);
-
-    if (compact.includes('creche')) {
-      setSelectedGradeCategory('nursery_creche');
-      setSelectedSubLevel('Creche');
-    } else if (compact.includes('nursery 2')) {
-      setSelectedGradeCategory('nursery_creche');
-      setSelectedSubLevel('Nursery 2');
-    } else if (compact.includes('nursery')) {
-      setSelectedGradeCategory('nursery_creche');
-      setSelectedSubLevel('Nursery 1');
-    } else if (compact.includes('kindergarten 2') || compact.includes('kg 2')) {
-      setSelectedGradeCategory('kindergarten');
-      setSelectedSubLevel(needsSection ? assignment : 'Kindergarten 2');
-    } else if (compact.includes('kindergarten') || compact.includes('kg')) {
-      setSelectedGradeCategory('kindergarten');
-      setSelectedSubLevel(needsSection ? assignment : 'Kindergarten 1');
-    } else {
-      setSelectedGradeCategory('basic_school');
-      setSelectedSubLevel(stream ? `${baseLevel}${stream.toUpperCase()}` : (baseLevel ? `${baseLevel}A` : 'Basic 1A'));
+    const target = learnerBillingClass(student);
+    const category = categories.find(cat=>cat.subLevels.some(sub=>sub.id===target));
+    if (category) {
+      setSelectedGradeCategory(category.id);
+      setSelectedSubLevel(target);
     }
   };
 
@@ -1377,12 +827,12 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     } else if (postTargetScope === 'class') {
       scopeLabel = `All Students in Class ${selectedPostingClass}`;
       targetStudentsList = (liveClassStudents || []).filter(s =>
-        studentMatchesSelectedClass(s, selectedPostingClass, { ignoreStream: true })
+        coversClass(selectedPostingClass,learnerBillingClass(s))
       );
     } else if (postTargetScope === 'subclass') {
       scopeLabel = `All Students in Sub-Class / Section ${selectedPostingSubClass}`;
       targetStudentsList = (liveClassStudents || []).filter(s =>
-        studentMatchesSelectedClass(s, selectedPostingSubClass, { ignoreStream: false })
+        coversClass(selectedPostingSubClass,learnerBillingClass(s))
       );
     } else if (postTargetScope === 'all') {
       scopeLabel = 'All Active Students (School-wide)';
@@ -1393,8 +843,11 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     return {studentToUse,scopeLabel,targetStudentsList,postingRates};
   };
   const advanced = isPostingModalOpen && advancedSelection();
-  const advancedIssue = advanced && checkTargets(advanced.targetStudentsList,advanced.postingRates,
-    postTargetScope==='student' && advanced.studentToUse===preparingStudentBill && !!studentBillDrafts[studentDraftKey]);
+  const extraCheck = useBillReadiness(period.academicYear,period.term,
+    advanced ? [...new Set(advanced.targetStudentsList.map(learnerBillingClass))] : [],
+    advanced?.studentToUse?.studentUuid || advanced?.studentToUse?.id,setup.snapshot,!!advanced);
+  const advancedIssue = advanced && (extraCheck.issue || checkTargets(advanced.targetStudentsList,advanced.postingRates,
+    postTargetScope==='student' && advanced.studentToUse===preparingStudentBill && !!studentBillDrafts[studentDraftKey]));
   const handlePostBillToLedger = async () => {
     const {studentToUse,scopeLabel,targetStudentsList,postingRates} = advanced;
     const optionalItemsToPost = []; // Add optional services later on the individual saved invoice.
@@ -1414,7 +867,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     const affectedCount = persist.posted;
     const finalScopeText = scopeLabel || 'Selected students';
     setPostBillSuccessData({
-      totalAmount: totalToPost,
+      totalAmount: persist.totalAmountBilled,
       compulsoryCount: allItemsToPost.length,
       optionalCount: optionalItemsToPost.length,
       scopeLabel: finalScopeText,
@@ -1428,7 +881,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
       databaseFailed: Number(persist.failed) || 0,
       databaseError: persist.errors?.[0] || '',
     });
-    setSuccessMsg(`⚡ Successfully posted Academic Bill of GHS ${totalToPost.toFixed(2)} (${allItemsToPost.length} compulsory + ${optionalItemsToPost.length} optional) to ${finalScopeText} (${affectedCount} student accounts)${persist.posted ? ' and saved to the database' : ''}.`);
+    setSuccessMsg(`⚡ Successfully posted Academic Bill of GHS ${persist.totalAmountBilled.toFixed(2)} (${allItemsToPost.length} compulsory + ${optionalItemsToPost.length} optional) to ${finalScopeText} (${affectedCount} student accounts)${persist.posted ? ' and saved to the database' : ''}.`);
     setIsPostingModalOpen(false);
     setPreparingStudentBill(null); // Close child modal so the foremost success dialog box is unobstructed
     setSelectedPostingStudent(null);
@@ -1575,13 +1028,13 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
       downloadText('saved-student-bill.csv', csvExport(['invoice','student','period','description','amount'].map(key => ({key,label:key})), rows));
       return;
     }
-    const studentOptionalItems = optionalBillItems.filter((o) => o.enabled);
+    const studentOptionalItems = [];
     const optionalTotal = studentOptionalItems.reduce((acc, o) => acc + money(o.amount), 0);
     const grandTotal = money(totalBase + optionalTotal);
 
-    const feeAccount = studentFees.find(f => f.studentId === student.studentId) || { billedAmount: grandTotal, paidAmount: grandTotal, balance: 0, status: 'Paid' };
+    const feeAccount = { billedAmount: 0, paidAmount: 0, balance: 0, status: 'Preview only · No invoice posted' };
 
-    let csv = `REMALJ CAREWELL INSPIRATIONAL SCHOOL - OFFICIAL STUDENT BILL & STATEMENT\n`;
+    let csv = `REMALJ CAREWELL INSPIRATIONAL SCHOOL - COMPULSORY BILL PREVIEW\n`;
     csv += `Student Name,${getStudentFullName(student)}\n`;
     csv += `Student ID,${student.studentId}\n`;
     csv += `Class Level,${activeCategoryObj.name} - ${selectedSubLevel}\n`;
@@ -1589,13 +1042,13 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     csv += `Billing Term,${periodLabel(student)}\n\n`;
     csv += `Section 1: Compulsory Fee Components,Amount (GHS)\n`;
     baseBillItems.forEach(item => {
-      csv += `"${item.details}",${item.amount.toFixed(2)}\n`;
+      csv += `"${item.details}",${Number(item.amount).toFixed(2)}\n`;
     });
     csv += `"COMPULSORY BASE BILL SUBTOTAL",${totalBase.toFixed(2)}\n\n`;
 
     csv += `Section 2: Optional Fee Components (Motivation, Bus, Feeding, Stationery, Pick Up Card),Amount (GHS)\n`;
     studentOptionalItems.forEach(item => {
-      csv += `"[OPTIONAL] ${item.details} (${item.label})",${item.amount.toFixed(2)}\n`;
+      csv += `"[OPTIONAL] ${item.details} (${item.label})",${Number(item.amount).toFixed(2)}\n`;
     });
     csv += `"OPTIONAL BILLS SUBTOTAL",${optionalTotal.toFixed(2)}\n\n`;
 
@@ -1686,6 +1139,10 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     }
   };
 
+  if (delegated && (!assignment || !assignedCategory || allocationIssue)) return <section className="billing-setup">
+    <p role="alert">{setup.busy ? 'Checking billing permissions…' : setup.error || (assignment ? 'Check the active billing class with the Head Admin.' : unassigned)}</p>
+    <button type="button" disabled={setup.busy} onClick={setup.reload}>Refresh billing setup</button>
+  </section>;
   return (
     <div className="fee-structure-container">
 
@@ -1732,7 +1189,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
           </div>
         </div>
 
-        {editingSavedBills && <SavedBillManager onClose={() => setEditingSavedBills(false)} onPrepareBill={bill => {setEditingSavedBills(false);const student = onboardedStudents.find(s => [s.id,s.studentId].filter(Boolean).some(id => String(id) === String(bill.studentId)));if (student) handleSelectStudentForBill(student);else setActiveBillingView('single_student');}}/>}
+        {editingSavedBills && <SavedBillManager allowedBills={delegated ? studentFees.filter(row=>liveClassStudents.some(student=>[student.studentUuid,student.id,student.studentId].includes(row.studentUuid || row.studentId))) : undefined} onClose={() => setEditingSavedBills(false)} onPrepareBill={bill => {setEditingSavedBills(false);const student = onboardedStudents.find(s => [s.id,s.studentId].filter(Boolean).some(id => String(id) === String(bill.studentId)));if (student) handleSelectStudentForBill(student);else setActiveBillingView('single_student');}}/>}
         <div className="fee-header-actions no-print" style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <button type="button" className="fee-btn fee-btn-edit-saved" onClick={() => setEditingSavedBills(true)}><Edit3 size={15}/> Edit saved bills</button>
           <button
@@ -1763,7 +1220,13 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
           <button
             className="fee-btn"
             style={{ background: '#0f3a4b', color: '#fff', fontWeight: 700 }}
-            disabled={advancedBlocked} onClick={() => setIsPostingModalOpen(true)}
+            disabled={advancedBlocked} onClick={() => {
+              setSelectedPostingClass(baseClassKey);
+              setSelectedPostingSubClass(allowedSections.includes(selectedClassKey) ? selectedClassKey : allowedSections[0]);
+              setPostTargetScope(allowedSections.includes(selectedClassKey)?'subclass':'class');
+              setSelectedPostingStudent(null);
+              setIsPostingModalOpen(true);
+            }}
           >
             <Send size={14} /> Advanced Post Dialog
           </button>
@@ -1773,18 +1236,13 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
       <section className="billing-setup no-print" aria-label="Billing setup">
         <strong>{selectedClassKey} · {billingPeriodLabel(period)} {setup.snapshot && '· Database version '+setup.snapshot.version}</strong>
         {delegated && <p>Assigned billing class · {setup.allocation || 'Unassigned'}</p>}
+        <label>Bill due date <input type="date" value={dueDate} disabled={posting}
+          onChange={event=>setDueDates({...dueDates,[scope]:event.target.value})}/></label>
         <p role="status">{currentIssue || 'Saved compulsory rates verified.'}</p>
         <button type="button" disabled={setup.busy || posting} onClick={openRates}>Open Rates &amp; Schedule</button>
         <button type="button" disabled={setup.busy || posting} onClick={setup.reload}>Refresh billing setup</button>
-        {!delegated && <button type="button" onClick={()=>setAllocationOpen(!allocationOpen)} aria-expanded={allocationOpen}>Sub Admin billing classes</button>}
-        {allocationIssue && !setup.busy && <button type="button" onClick={()=>document.getElementById('billing-allocation')?.scrollIntoView({block:'center'})}>View billing allocation</button>}
+        {delegated && <p>The Head Admin can update your billing class under User Access Control.</p>}
       </section>
-      {allocationOpen && !delegated && <BillingAllocation/>}
-      {delegated && <div className="billing-setup no-print" id="billing-allocation">
-        <strong>Billing allocation · {setup.allocation || 'Unassigned'}</strong>
-        {schoolWide ? <p>Choose a class or section below to post individual or class bills.</p>
-          : <p>Head Admin can change the assignment under Official Fee Schedule → Sub Admin billing classes. Refresh billing setup after the change.</p>}
-      </div>}
 
       {/* ── TWO-TIERED CLASS & GRADE LEVEL HIERARCHY SELECTOR BAR ── */}
       <div className="fee-selector-bar no-print" style={{
@@ -1804,13 +1262,13 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
               <Layers size={18} color="#0284c7" /> 1. Select Grade / Class Level:
             </label>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {GRADE_LEVEL_CATEGORIES.map((cat) => {
+              {categories.map((cat) => {
                 const isActive = selectedGradeCategory === cat.id;
                 return (
                   <button
                     key={cat.id}
                     type="button"
-                    disabled={delegated && !schoolWide && cat.id !== assignedCategory?.id}
+                    disabled={posting}
                     onClick={() => handleCategoryChange(cat.id)}
                     style={{
                       padding: '8px 16px',
@@ -1852,7 +1310,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
             <ChevronRight size={16} /> 2. Sub-Level ({activeCategoryObj.shortName}):
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', flex: 1 }}>
-            {(needsSection && activeCategoryObj === assignedCategory ? [{id:assignment,label:assignment}] : activeSubLevels).map((sub) => {
+            {activeSubLevels.map((sub) => {
               const isSubActive = selectedSubLevel === sub.id;
               return (
                 <button
@@ -2240,7 +1698,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
                           </td>
 
                           <td style={{ padding: '10px 14px', fontWeight: 700, color: '#334155' }}>
-                            {s.level || selectedSubLevel} ({s.classSection || 'A'})
+                            {learnerBillingClass(s)}
                           </td>
 
                           <td style={{ padding: '10px 14px' }}>
@@ -2462,6 +1920,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
               </div>
 
               {/* Printable Official Single Student Bill — same one-page layout as bulk class print */}
+              {savedIndividualBills.some(preparedInvoice) && <p role="status">{duplicate}</p>}
               {savedIndividualBills.length > 0 ? <div className="printable-document official-bill-document single-student-bill-page">{savedIndividualBills.map(bill => <SavedBillStatement key={`${bill.id}:${bill.version}`} bill={bill} student={preparingStudentBill}/>)}</div> : <div
                 className="printable-document official-bill-document single-student-bill-page"
                 style={{
@@ -2521,7 +1980,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
                     </div>
                   </div>
                   <div style={{ fontSize: 12, lineHeight: 1.55, color: '#334155' }}>
-                    <div><strong>Class:</strong> {preparingStudentBill.level || selectedSubLevel} ({preparingStudentBill.classSection || 'A'})</div>
+                    <div><strong>Class:</strong> {learnerBillingClass(preparingStudentBill)}</div>
                     <div><strong>Guardian:</strong> {preparingStudentBill.guardianName || preparingStudentBill.guardian || 'Parent/Guardian'}</div>
                     <div><strong>Date Issued:</strong> {new Date().toLocaleDateString('en-GB')}</div>
                   </div>
@@ -2734,7 +2193,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
                     <span>{preset.icon}</span>
                     <span>{preset.label}</span>
                     <span style={{ opacity: 0.8, fontSize: 11 }}>
-                      (GHS {currentItem ? currentItem.amount.toFixed(2) : preset.defaultAmount.toFixed(2)})
+                      (GHS {currentItem ? Number(currentItem.amount).toFixed(2) : preset.defaultAmount.toFixed(2)})
                     </span>
                     {isEnabled ? ' ✓' : ' ＋'}
                   </button>
@@ -2798,7 +2257,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
                         style={{ width: 90, padding: '3px 6px', textAlign: 'right', border: '1px solid #cbd5e1', borderRadius: 4, fontWeight: 800, fontSize: 12, color: '#0f172a' }}
                         className="no-print"
                       />
-                      <span className="print-only" style={{ fontWeight: 800 }}>{item.amount.toFixed(2)}</span>
+                      <span className="print-only" style={{ fontWeight: 800 }}>{Number(item.amount).toFixed(2)}</span>
                     </td>
                     <td className="no-print" style={{ textAlign: 'center' }}>
                       <div style={{ display: 'flex', gap: 4, justifyContent: 'center', alignItems: 'center' }}>
@@ -2877,7 +2336,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
                         style={{ width: 85, padding: '3px 6px', textAlign: 'right', border: '1px solid #cbd5e1', borderRadius: 4, fontWeight: 800, fontSize: 12, color: '#0f172a' }}
                         className="no-print"
                       />
-                      <span className="print-only" style={{ fontWeight: 800 }}>{opt.amount.toFixed(2)}</span>
+                      <span className="print-only" style={{ fontWeight: 800 }}>{Number(opt.amount).toFixed(2)}</span>
                     </td>
                     <td className="no-print" style={{ textAlign: 'center' }}>
                       <div style={{ display: 'flex', gap: 4, justifyContent: 'center', alignItems: 'center' }}>
@@ -3331,10 +2790,10 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
                 value={postTargetScope}
                 onChange={(e) => setPostTargetScope(e.target.value)}
               >
-                <option value="class">📚 Bulk Post to One Specific Class (e.g. {selectedSubLevel})</option>
-                <option value="class_level">🏢 Bulk Post to Entire Class Level / Department (e.g. {activeCategoryObj.name})</option>
-                <option value="subclass">🏷️ Bulk Post to One Specific Sub-Class (e.g. Basic 1A, Nursery 1B)</option>
-                <option value="all">🌍 Bulk Post to All Active Students (School-wide)</option>
+                {allowedClasses.length>0 && <option value="class">📚 Bulk Post to One Specific Class (e.g. {selectedSubLevel})</option>}
+                {!delegated && <option value="class_level">🏢 Bulk Post to Entire Class Level / Department (e.g. {activeCategoryObj.name})</option>}
+                {allowedSections.length>0 && <option value="subclass">🏷️ Bulk Post to One Specific Sub-Class (e.g. Basic 1A, Nursery 1B)</option>}
+                {!delegated && <option value="all">🌍 Bulk Post to All Active Students (School-wide)</option>}
                 <option value="student">👤 Post to Individual Student (Single Candidate)</option>
               </select>
 
@@ -3368,11 +2827,11 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
                     onChange={(e) => {
                       const nextClass = e.target.value;
                       setSelectedPostingClass(nextClass);
-                      const mapped = getMappedSubClasses(nextClass);
+                      const mapped = allowedClasses.find(row=>row.name===nextClass)?.sections || [];
                       setSelectedPostingSubClass(mapped[0] || '');
                     }}
                   >
-                    {['Creche', 'Nursery 1', 'Nursery 2', 'KG 1', 'KG 2', 'Basic 1', 'Basic 2', 'Basic 3', 'Basic 4', 'Basic 5', 'Basic 6', 'Basic 7', 'Basic 8', 'Basic 9'].map(c => (
+                    {allowedClasses.map(row=>row.name).map(c => (
                       <option key={c} value={c}>{c}</option>
                     ))}
                   </select>
@@ -3390,7 +2849,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
                     value={selectedPostingSubClass}
                     onChange={(e) => setSelectedPostingSubClass(e.target.value)}
                   >
-                    {(getMappedSubClasses(selectedPostingClass).length ? getMappedSubClasses(selectedPostingClass) : ALL_SUB_CLASSES).map(sc => (
+                    {allowedSections.map(sc => (
                       <option key={sc} value={sc}>{sc}</option>
                     ))}
                   </select>
@@ -3774,7 +3233,8 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
                   const saved = studentSavedBills(studentFees, s, periodForStudent(s));
                   if (saved.length) return <div key={s.id || s.studentId} className="class-bill-page">{saved.map(bill => <SavedBillStatement key={bill.id} bill={bill} student={s}/>)}</div>;
                   const sFullName = getStudentFullName(s);
-                  const baseBillItems = sharedClassData.baseBill || [];
+                  const source = savedRateSource(setup.snapshot,learnerBillingClass(s));
+                  const baseBillItems = source ? savedRates[source].baseBill : sharedClassData.baseBill || [];
                   const optionalBillItems = sharedClassData.optionalBills || [];
                   const totalBase = baseBillItems.reduce((sum, item) => sum + Number(item.amount || 0), 0);
                   const totalOptionalActive = 0;
@@ -3850,7 +3310,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
                         </div>
 
                         <div style={{ fontSize: 12, lineHeight: 1.55, color: '#334155' }}>
-                          <div><strong>Class:</strong> {s.level || selectedSubLevel} ({s.classSection || 'A'})</div>
+                          <div><strong>Class:</strong> {learnerBillingClass(s)}</div>
                           <div><strong>Guardian:</strong> {s.guardianName || s.guardian || 'Parent/Guardian'}</div>
                           <div><strong>Date Issued:</strong> {new Date().toLocaleDateString('en-GB')}</div>
                         </div>

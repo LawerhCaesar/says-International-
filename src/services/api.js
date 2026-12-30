@@ -1,3 +1,5 @@
+import { billingError, billingQuery, changed, duplicate, periodAccounts, preparedInvoice, verifiedSchedule } from '../lib/billingChecks.js';
+import { coversClass, rateProblem } from '../lib/billingSetup.js';
 import { bulkPayload, staffPairs } from '../lib/examAllocation.js';
 import { resolveBillCatalogue } from '../lib/billCatalogue.js';
 import { classTeacherCatalog } from '../lib/classTeacherCatalog.js';
@@ -183,6 +185,13 @@ async function stableBillKey(payload) {
   return `bill:${Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')}`;
 }
 
+// UUIDv8 with a deterministic payload fingerprint for explicit financial retries.
+async function billingRetryKey(payload) {
+  const hex = (await stableBillKey(payload)).slice(5);
+  const variant = (8 | (parseInt(hex[16],16) & 3)).toString(16);
+  return [hex.slice(0,8),hex.slice(8,12),'8'+hex.slice(13,16),variant+hex.slice(17,20),hex.slice(20,32)].join('-');
+}
+
 const publicEndpoints = new Set([
   '/auth/login', '/auth/card-scan', '/auth/register', '/auth/class-teacher/login',
   '/auth/forgot-password/request-otp', '/auth/forgot-password/verify-otp', '/auth/forgot-password/reset',
@@ -228,7 +237,7 @@ export async function request(endpoint, options = {}) {
     catch { if (response.ok) throw new Error('The server returned an invalid JSON response. The operation was not confirmed.'); }
     if (!response.ok || data?.success === false) {
       const detail = data?.detail || data?.message || `HTTP ${response.status}`;
-      const message = Array.isArray(detail) ? detail.map(item => `${(item.loc || []).filter(part => part !== 'body').join(' → ') || 'Request'}: ${item.msg || 'Invalid value'}`).join('; ') : typeof detail === 'string' ? detail : detail?.message || 'The server rejected this request.';
+      const message = Array.isArray(detail) ? detail.map(item => `${(item.loc || []).filter(part => part !== 'body').join(' → ') || 'Request'}: ${item.msg || 'Invalid value'}`).join('; ') : typeof detail === 'string' ? detail : detail?.message || detail?.msg || JSON.stringify(detail);
       const error = new Error(message);
       error.status = response.status;
       error.payload = data;
@@ -240,7 +249,7 @@ export async function request(endpoint, options = {}) {
     }
     if (response.status === 204) return { success: true, status: 204 };
     if (!data || typeof data !== 'object') throw new Error('The server did not confirm this operation.');
-    return includeResponseMetadata ? { data, totalCount: response.headers.get('X-Total-Count') } : data;
+    return includeResponseMetadata ? { data, status: response.status, totalCount: response.headers.get('X-Total-Count') } : data;
   } catch (error) {
     if (error.name === 'AbortError') throw new Error('The server timed out. Check the record before retrying.');
     if (error instanceof TypeError && /load failed|failed to fetch|networkerror|network request failed/i.test(error.message)) {
@@ -353,43 +362,6 @@ function studentMergeIdentities(canonicalId, duplicateIds) {
   return { canonical_student_id: canonicalId, duplicate_student_ids: ids.sort() };
 }
 
-function billStudentIdCandidates(student = {}) {
-  const seen = new Set();
-  const ids = [];
-  const push = (value) => {
-    const id = String(value || '').trim();
-    if (!id || seen.has(id)) return;
-    if (/^stu(-bulk)?-/i.test(id) || /^fee-(acc-)?/i.test(id)) return;
-    seen.add(id);
-    ids.push(id);
-  };
-  const code = String(student.studentId || student.student_id || student.student_code || '').trim();
-  const uuid = String(student.id || student.uuid || student.backendId || '').trim();
-  if (isUuid(uuid)) push(uuid);
-  if (isOfficialStudentCode(code)) push(code);
-  push(code);
-  push(uuid);
-  return ids;
-}
-
-function normalizeBillTerm(term) {
-  const raw = String(term || 'Term 1').trim();
-  const match = raw.match(/term\s*([1-3])/i);
-  return match ? `Term ${match[1]}` : raw.slice(0, 50);
-}
-
-function billDueDate(preferred) {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const parsed = preferred ? new Date(preferred) : null;
-  if (parsed && !Number.isNaN(parsed.getTime()) && parsed >= today) {
-    return String(preferred).slice(0, 10);
-  }
-  const future = new Date(today);
-  future.setDate(future.getDate() + 30);
-  return future.toISOString().slice(0, 10);
-}
-
 export function extractStudentList(raw) {
   if (Array.isArray(raw)) return raw;
   if (!raw || typeof raw !== 'object') return [];
@@ -401,11 +373,6 @@ export function extractStudentList(raw) {
   }
   if (raw.student && typeof raw.student === 'object') return [raw.student];
   return [];
-}
-
-function studentNamesMatch(a, b) {
-  const n = (value) => String(value || '').toLowerCase().replace(/\s+/g, ' ').trim();
-  return Boolean(n(a) && n(a) === n(b));
 }
 
 function validateBillAmounts(items) {
@@ -445,24 +412,9 @@ function splitBillItemsForStudentLedger(items) {
   };
 }
 
-function isAlreadyBilledError(error) {
-  const msg = String(error?.message || error || '');
-  return error?.status === 409 || /already exists|already been billed|active bill already exists|duplicate/i.test(msg);
-}
-
 function isLockedPeriodError(error) {
   const msg = String(error?.message || error || '');
   return (error?.status === 400 && /lock/i.test(msg)) || /period is currently locked|accounting period.*lock/i.test(msg);
-}
-
-function isStudentMissingError(error) {
-  const msg = String(error?.message || error || '');
-  return error?.status === 404 || /does not match any existing student|student not found/i.test(msg);
-}
-
-function newIdempotencyKey(studentId, term, year) {
-  const uuid = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  return `${uuid}:${studentId}:${term}:${year}`;
 }
 
 export function canCorrectReceipt(row, role) {
@@ -1297,7 +1249,7 @@ export const api = {
   // --- Finance & Fees ---
   getFees: async (params = {}) => {
     const query = new URLSearchParams(params).toString();
-    const raw = await request(`/finance/fees${query ? `?${query}` : ''}`);
+    const raw = await request(`/finance/fees${query ? `?${query}` : ''}`, {cache:'no-store'});
     const valid = value => Array.isArray(value) || Boolean(value && typeof value === 'object' && (['fees', 'student_fees', 'studentFees', 'ledgers', 'accounts', 'records', 'items', 'results', 'bills'].some(key => Array.isArray(value[key])) || (value.data && valid(value.data))));
     if (!valid(raw)) throw new Error('The Accounts API returned an invalid fee list. No records were replaced.');
     return raw;
@@ -2125,7 +2077,7 @@ export const api = {
 
   getUsers: async (params = {}) => {
     const query = new URLSearchParams(params).toString();
-    return await request(`/users${query ? `?${query}` : ''}`);
+    return await request(`/users${query ? `?${query}` : ''}`, {cache:'no-store'});
   },
 
   createUserAccount: async (userData) => {
@@ -2202,7 +2154,7 @@ export const api = {
       is_active:    userData.status ? userData.status !== 'Suspended' : undefined,
       status:       userData.status || undefined,
       teacher_designation: userData.teacherDesignation || userData.teacher_designation || undefined,
-      main_class:   userData.mainClass || userData.main_class || undefined,
+
     };
 
     // Strip undefined fields
@@ -2262,6 +2214,18 @@ export const api = {
         event_type: type || null,
       }),
     });
+  },
+
+  getBillingProfile: async () => {
+    const profile = await request('/users/me',{cache:'no-store'});
+    return profile.user || profile;
+  },
+
+  getBillingCatalog: async () => {
+    const [classes, sections] = await Promise.all([api.getCatalog('classes'), api.getCatalog('subclasses')]);
+    return classTeacherCatalog(classes, sections.map(row => typeof row === 'string' ? row :
+      {...row, class_name:row.parent_name || row.class_name, name: row.full_name || row.fullName || row.full_label || row.name}))
+      .map(row => ({...row, sections: [...new Set(row.sections.map(name => /^[a-z]$/i.test(name) ? row.name + name : name))]}));
   },
 
   getClassTeacherCatalog: async () => {
@@ -2349,98 +2313,40 @@ export const api = {
     });
   },
 
-  postAcademicBill: async (bill = {}) => {
-    assertCompulsoryInitialBill(bill.items || []);
-    const items = sanitizePostedBillItems(bill.items);
-    if (!items.length) {
-      throw new Error('A posted bill must include at least one fee item.');
-    }
-    const payload = {
-      student_id: bill.student_id || bill.studentId || '',
-      student_name: bill.student_name || bill.studentName || '',
-      class_level: classLevelForBillPost(bill.class_level || bill.classLevel),
-      items,
-      total_amount: Number(bill.total_amount ?? bill.totalAmount) || items.reduce((sum, item) => sum + item.amount, 0),
-      term: normalizeBillTerm(bill.term),
-    };
-    return await request('/finance/bills/post', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  postStudentAcademicBill: async (bill = {}) => {
-    assertCompulsoryInitialBill(bill.items || []);
-    const studentId = String(bill.student_id || bill.studentId || '').trim();
-    if (!studentId) {
-      throw new Error('A student id is required to post an official academic bill.');
-    }
-    validateBillAmounts(bill.items || []);
-    const items = sanitizePostedBillItems(bill.items);
-    if (!items.length || items.some(item => !Number.isFinite(item.amount) || item.amount < 0)) {
-      throw new Error('Bill items must contain valid non-negative amounts.');
-    }
-    const split = splitBillItemsForStudentLedger(items);
-    const optionalTotal = split.optional_services.reduce((sum, item) => sum + Number(item.amount || 0), 0);
-    const calculatedTotal = Math.round((split.tuition_fee + split.stationery_fee + optionalTotal - Number(bill.scholarship_discount ?? 0) + Number(bill.arrears_brought_forward ?? 0)) * 100) / 100;
-    const totalPayable = Number(bill.total_payable ?? bill.totalAmount ?? bill.total_amount ?? calculatedTotal);
-    if (!Number.isFinite(totalPayable) || totalPayable <= 0 || Math.round(totalPayable * 100) !== Math.round(calculatedTotal * 100)) {
-      throw new Error('The bill total must equal its fee items, arrears and discount. No bill was posted.');
-    }
-    const academicYear = String(bill.academic_year || bill.academicYear || '').trim();
-    if (!academicYear) throw new Error('Choose the learner’s registered academic year before posting a bill.');
-    const payload = {
-      student_id: studentId,
-      academic_year: academicYear.slice(0, 50),
-      term: normalizeBillTerm(bill.term),
-      class_level: bill.rosterLevel || classLevelForBillPost(bill.class_level || bill.classLevel),
-      ...(bill.rosterSection ? { class_section: bill.rosterSection } : {}),
-      items_breakdown: items.map(({ details, amount, serviceId }) => ({
-        details, amount, is_optional: false, ...(serviceId ? { catalog_item_id: serviceId } : {}),
-      })),
-      tuition_fee: split.tuition_fee,
-      stationery_fee: split.stationery_fee,
-      optional_services: split.optional_services,
-      arrears_brought_forward: Number(bill.arrears_brought_forward || 0) || 0,
-      scholarship_discount: Number(bill.scholarship_discount || 0) || 0,
-      total_payable: Math.round(totalPayable * 100) / 100,
-      billed_by: String(bill.billed_by || bill.billedBy || getUserFullName() || 'Accounts Office').slice(0, 255) || 'Accounts Office',
-      due_date: billDueDate(bill.due_date || bill.dueDate),
-    };
-    if (split.stationery_package_breakdown.length) {
-      payload.stationery_package_breakdown = split.stationery_package_breakdown;
-    }
-    const scope = JSON.stringify([getAuthToken(), studentId, payload.academic_year, payload.term]);
-    if (postingBills.has(scope)) throw new Error('This student bill is already being posted. Refresh the ledger before retrying.');
-    postingBills.add(scope);
-    let saved;
+  getBillReadiness: async query => {
     try {
-      saved = await request('/finance/bills/student', {
-        method: 'POST',
-        headers: { 'Idempotency-Key': await stableBillKey(payload) },
-        body: JSON.stringify(payload),
-      });
-    } finally {
-      postingBills.delete(scope);
-    }
-    const record = saved.bill || saved.data?.bill || saved.data || saved;
-    const savedTotal = record.total_billed ?? record.total_payable ?? record.total_amount;
-    if (record.success === false || (record.academic_year && record.academic_year !== payload.academic_year)
-      || (record.term && record.term !== payload.term)
-      || (record.student_uuid && record.student_code && ![record.student_uuid, record.student_code].includes(studentId))) {
-      throw new Error('The server did not confirm the requested learner and period. Reconcile the ledger before retrying.');
-    }
-    if (!(record.bill_id || record.id) || savedTotal == null || !Number.isFinite(Number(savedTotal))) {
-      throw new Error('The backend did not confirm the saved bill ID and amount. Refresh the ledger before retrying.');
-    }
-    if (savedTotal != null && Math.round(Number(savedTotal) * 100) !== Math.round(totalPayable * 100)) {
-      throw new Error('The backend returned a different bill amount. Refresh the ledger and have Accounts reconcile this invoice before posting again.');
-    }
-    return saved;
+      const raw = await request('/finance/bills/readiness?' + new URLSearchParams(query), {cache:'no-store'});
+      return raw.data || raw;
+    } catch (error) { throw billingError(error,query); }
   },
 
-  postClassBillsBatch: async () => {
-    throw new Error('Bulk billing is unavailable until the backend provides approved fee structures and a confirmed preview. No bills were posted.');
+  postAcademicBill: bill => postGroup(bill, false),
+  postClassBillsBatch: bill => postGroup(bill, true),
+
+  postStudentAcademicBill: async (bill = {}, context) => {
+    assertCompulsoryInitialBill(bill.items || []);
+    validateBillAmounts(bill.items || []);
+    const studentId = bill.student_id || bill.studentId;
+    const academicYear = bill.academic_year || bill.academicYear;
+    if (!academicYear) throw new Error('Choose the learner’s registered academic year before posting a bill.');
+    if (!isUuid(studentId)) throw new Error('Refresh the student record to verify the database UUID.');
+    const query = billingQuery(academicYear, bill.term, bill.class_level || bill.classLevel, bill.class_section || bill.classSection, studentId);
+    const scope = JSON.stringify([getAuthToken(),studentId,academicYear,bill.term]);
+    if (postingBills.has(scope)) throw new Error('This student bill is already being posted.');
+    postingBills.add(scope);
+    try {
+      const {snapshot,accounts} = await billingRecords(query,context);
+      const matches = periodAccounts(accounts,query);
+      if (matches.some(preparedInvoice)) throw Object.assign(new Error(duplicate),{status:409});
+      if (matches.length>1) throw new Error('Reconcile multiple student accounts before posting.');
+      const account = matches[0] || {};
+      const key = await checkSchedule(snapshot,query);
+      const items = verifiedItems(snapshot,key,bill.items);
+      const arrears = Number(account.arrears_brought_forward ?? account.arrearsBroughtForward ?? bill.arrears_brought_forward ?? 0);
+      const discount = Number(account.scholarship_discount ?? account.scholarshipDiscount ?? bill.scholarship_discount ?? 0);
+      if (![arrears,discount].every(n=>Number.isFinite(n) && n>=0)) throw new Error('Verify arrears and scholarship discount.');
+      return await sendStudentBill(bill,query,items,arrears,discount,account);
+    } finally { postingBills.delete(scope); }
   },
 
   getStudentLedger: async (studentId) => {
@@ -2461,9 +2367,9 @@ export const api = {
     academicYear,
     billedBy,
     dueDate,
-    verifyCatalogue = false,
     expectedCatalogueVersion,
     useBatch = false,
+    classSection,
     excludeStudentIds = [],
     billTemplateId,
   } = {}) => {
@@ -2481,7 +2387,7 @@ export const api = {
     if (useBatch && classLevel) {
       try {
         const batch = await api.postClassBillsBatch({
-          class_level: classLevel,
+          class_level: classLevel, class_section:classSection, due_date:dueDate,
           academic_year: academicYear,
           term,
           apply_to_all_enrolled: true,
@@ -2515,100 +2421,35 @@ export const api = {
       return result;
     }
 
-    let targets = (Array.isArray(students) ? students : []).filter(Boolean);
-    try {
-      const remote = extractStudentList(await api.getStudents());
-      targets = targets.map((stu) => {
-        const name = stu.fullName || stu.name || stu.studentName;
-        const code = String(stu.studentId || '').trim();
-        const match = remote.find((row) => {
-          const remoteCode = String(row.student_id_code || row.student_id || row.studentId || row.student_code || '').trim();
-          const remoteName = row.full_name || row.fullName || row.name;
-          const remoteId = String(row.id || '').trim();
-          if (code && (code === remoteCode || code === remoteId)) return true;
-          if (stu.id && String(stu.id) === remoteId) return true;
-          return false;
-        });
-        if (!match) return stu;
-        return {
-          ...stu,
-          id: match.id || stu.id,
-          studentId: match.student_id_code || match.student_id || match.studentId || match.student_code || stu.studentId,
-          fullName: stu.fullName || match.full_name || match.fullName,
-          level: stu.level || match.level || match.class_level,
-        };
-      });
-    } catch (error) {
-      console.warn('Could not match billed students to the database roster:', error);
+    const unique = new Map();
+    for (const student of students) {
+      const id = [student.studentUuid,student.student_uuid,student.id,student.studentId].find(isUuid);
+      if (!id) throw new Error('Refresh the student roster to verify the database UUID.');
+      const query = billingQuery(student.billingAcademicYear || academicYear, student.billingTerm || term,
+        student.level || student.classLevel || student.class_level, student.classSection || student.class_section || student.subClass || student.section);
+      if (classLevel && !coversClass(classLevel,query.class_section || query.class_level))
+        throw new Error('Learner outside the selected section.');
+      unique.set(id,{student,query,id});
     }
-
-    if (targets.length === 0) {
-      result.failed = 1;
-      result.errors.push('No matching student was found to post this bill.');
-      return result;
-    }
-
-    const catalogues = new Map();
-    const postOfficialStudentBill = async (student = {}) => {
-      const ids = billStudentIdCandidates(student);
-      if (!ids.length) {
-        throw new Error(`No database student id for ${student.fullName || student.studentName || 'student'}`);
+    if (!unique.size) throw new Error('No matching student was found to post this bill.');
+    const context = {periods:new Map(), expectedCatalogueVersion};
+    const scopes = new Map([...unique.values()].map(({query})=>[JSON.stringify(query),query]));
+    await Promise.all([...scopes.values()].map(async query=>{
+      const {snapshot} = await billingRecords(query,context);
+      verifiedItems(snapshot,await checkSchedule(snapshot,query),items);
+    }));
+    const outcomes = await runInChunks([...unique.values()], async ({student,query,id})=>{
+      try {
+        const response = await api.postStudentAcademicBill({
+          ...query,student_id:id,items,total_amount:total,billed_by:billedBy,due_date:dueDate,
+          arrears_brought_forward:student.arrearsBroughtForward ?? student.arrears_brought_forward,
+          scholarship_discount:student.scholarshipDiscount ?? student.scholarship_discount,
+        },context);
+        return {response,studentKey:student.studentId || id};
+      } catch(error) {
+        if (error.status===409 && error.message===duplicate) return {alreadyBilled:true};
+        throw error;
       }
-      const year = student.billingAcademicYear || academicYear;
-      const academicTerm = normalizeBillTerm(student.billingTerm || term);
-      let catalogue;
-      if (verifyCatalogue) {
-        const key = JSON.stringify([year, academicTerm]);
-        if (!catalogues.has(key)) catalogues.set(key, api.getFeeTemplates({ academicYear: year, academicTerm }));
-        const snapshot = await catalogues.get(key);
-        if (snapshot.academicYear !== year || snapshot.academicTerm !== academicTerm) throw new Error('Fee catalogue period mismatch.');
-        if (expectedCatalogueVersion != null && snapshot.version !== expectedCatalogueVersion)
-          throw new Error('The saved fee schedule changed. Reload Rates & Schedule before posting.');
-        catalogue = resolveBillCatalogue(snapshot, student, classLevel, sanitizedItems, verifyCatalogue === 'individual' && targets.length === 1);
-      }
-      let lastError = null;
-      for (const studentId of ids) {
-        try {
-          const response = await api.postStudentAcademicBill({
-            student_id: studentId,
-            class_level: student.level || student.classLevel || classLevel,
-            // A fee schedule may be named Basic 1A while the roster level is Basic 1.
-            rosterLevel: catalogue ? student.level || student.classLevel : undefined,
-            rosterSection: catalogue ? student.classSection || student.class_section || student.subClass : undefined,
-            items: catalogue?.lines || sanitizedItems,
-            total_amount: total,
-            term: student.billingTerm || term,
-            academic_year: student.billingAcademicYear || academicYear,
-            billed_by: billedBy,
-            due_date: dueDate,
-          });
-          return { alreadyBilled: false, studentId, response };
-        } catch (error) {
-          if (isLockedPeriodError(error)) {
-            const locked = new Error('The financial accounting period is currently locked. Bills cannot be posted until it is unlocked.');
-            locked.status = 400;
-            throw locked;
-          }
-          if (error.status === 409 && /Bill for student .+ already exists \(Invoice: .+\)/i.test(error.message)) {
-            return { alreadyBilled: true, studentId };
-          }
-          lastError = error;
-          if (isStudentMissingError(error)) continue;
-          throw error;
-        }
-      }
-      const missing = new Error(lastError?.message || `Student id does not match any existing student (${ids[0]}).`);
-      missing.status = 404;
-      throw missing;
-    };
-
-    targets = [...new Map(targets.map(student => [billStudentIdCandidates(student)[0], student])).values()];
-    const outcomes = await runInChunks(targets, async (student) => {
-      const outcome = await postOfficialStudentBill(student);
-      return {
-        ...outcome,
-        studentKey: student.studentId || student.id || outcome.studentId,
-      };
     });
 
     outcomes.forEach((outcome) => {
@@ -2619,9 +2460,10 @@ export const api = {
         } else {
           result.posted += 1;
           result.postedStudentKeys.push(value.studentKey);
-          const savedBill = value.response?.bill || value.response?.data?.bill || value.response?.data || value.response;
-          const billId = savedBill?.fee_id || savedBill?.invoice_id || savedBill?.bill_id || savedBill?.id;
+          const savedBill = value.response;
+          const billId = savedBill?.invoice_id || savedBill?.fee_id;
           if (billId) result.billIds.push(billId);
+          result.totalAmountBilled = (result.totalAmountBilled || 0) + Number(savedBill.total_billed ?? savedBill.total_payable ?? savedBill.total_amount);
         }
       } else {
         result.failed += 1;
@@ -2755,4 +2597,126 @@ export async function downloadIssuedReport(id) {
 export async function downloadPreschoolReport(id) {
   if (!id) throw new Error('Select an approved report.');
   return downloadReport('/preschool/reports/' + encodeURIComponent(id) + '/pdf', 'Preschool-report-' + id + '.pdf');
+}
+
+async function billingRecords(query, context) {
+  const {academic_year:academicYear,term:academicTerm} = query;
+  const key = JSON.stringify([academicYear,academicTerm]);
+  if (context?.periods.has(key)) return context.periods.get(key);
+  const operation = Promise.all([
+    api.getFeeTemplates({academicYear,academicTerm}),
+    readAll(request,'/finance/fees',{academic_year:academicYear,term:academicTerm},['studentFees','student_fees','fees']),
+  ]).then(([snapshot,accounts])=>{
+    if (context?.expectedCatalogueVersion != null && context.expectedCatalogueVersion !== snapshot.version) throw new Error(changed);
+    return {snapshot,accounts};
+  });
+  context?.periods.set(key,operation);
+  return operation;
+}
+
+async function checkSchedule(snapshot,query) {
+  const key = verifiedSchedule(snapshot,query,await api.getBillReadiness(query));
+  const problem = rateProblem(snapshot.feeSchedule[key]);
+  if (problem) throw new Error(problem);
+  return key;
+}
+
+function verifiedItems(snapshot,key,items) {
+  const {lines} = resolveBillCatalogue(snapshot,{level:key},key,sanitizePostedBillItems(items));
+  return lines;
+}
+
+async function sendStudentBill(bill,query,items,arrears,discount,account) {
+  const split = splitBillItemsForStudentLedger(items);
+  const base = split.tuition_fee + split.stationery_fee;
+  const total = Math.round((base + arrears - discount)*100)/100;
+  if (!(total>0) || Math.round(Number(bill.total_amount ?? bill.totalAmount ?? base)*100)!==Math.round(base*100) ||
+      Math.round(Number(bill.total_payable ?? total)*100)!==Math.round(total*100))
+    throw new Error('The bill total must equal its fee items, arrears and discount. No bill was posted.');
+  const due = bill.due_date || bill.dueDate || account.due_date || account.dueDate;
+  if (!due) throw new Error('Enter the verified bill due date.');
+  const payload = {
+    ...query, ...split,
+    items_breakdown:items.map(({serviceId,...row})=>({...row,catalog_item_id:serviceId,is_optional:false})),
+    arrears_brought_forward:arrears, scholarship_discount:discount, total_payable:total,
+    billed_by:getUserFullName() || bill.billed_by || bill.billedBy,
+    ...(due && {due_date:String(due).slice(0,10)}),
+  };
+  if (!split.stationery_package_breakdown.length) delete payload.stationery_package_breakdown;
+  let receipt;
+  try {
+    receipt = await request('/finance/bills/student',{method:'POST',includeResponseMetadata:true,
+      headers:{'Idempotency-Key':await billingRetryKey(payload)},body:JSON.stringify(payload)});
+  } catch(error) { throw billingError(error,query,true); }
+  const saved = receipt.data.data || receipt.data;
+  const record = saved.bill ? {...saved,...saved.bill} : saved;
+  const amount = record.total_billed ?? record.total_payable ?? record.total_amount;
+  if (receipt.status!==201 || !(record.invoice_id || record.fee_id) || amount==null ||
+      record.success===false || (record.academic_year && record.academic_year!==query.academic_year) ||
+      (record.term && record.term!==query.term) || (record.student_uuid && record.student_uuid!==query.student_id))
+    throw new Error('The backend did not confirm the invoice and period. Reconcile the ledger before retrying.');
+  if (Math.round(Number(amount)*100)!==Math.round(total*100)) throw new Error('The backend returned a different bill amount. Reconcile the invoice before retrying.');
+  return record;
+}
+
+async function postGroup(bill,batch) {
+  const query = billingQuery(bill.academic_year || bill.academicYear,bill.term,bill.class_level || bill.classLevel,bill.class_section || bill.classSection);
+  const scope = JSON.stringify([getAuthToken(),query]);
+  if (postingBills.has(scope)) throw new Error('This class is already being billed.');
+  postingBills.add(scope);
+  try {
+    const {snapshot,accounts} = await billingRecords(query);
+    const student = bill.student_id || bill.studentId;
+    if (student && !isUuid(student)) throw new Error('Select a student by database UUID.');
+    const key = await checkSchedule(snapshot,student ? {...query,student_id:student} : query);
+    const existing = periodAccounts(accounts,query).filter(row=>preparedInvoice(row) &&
+      (row.class_level || row.classLevel)===query.class_level && (!query.class_section ||
+      !row.class_section || row.class_section===query.class_section));
+    const payload = {...query};
+    if (!query.class_section && !student) {
+      const catalog = await api.getBillingCatalog();
+      const parent = catalog.find(row=>row.name===query.class_level);
+      if (!parent) throw new Error('Refresh the active class catalogue.');
+      await Promise.all(parent.sections.map(async class_section=>{
+        const sectionKey = await checkSchedule(snapshot,{...query,class_section});
+        if (sectionKey!==key) throw new Error('Review and post each section with its own saved rates.');
+      }));
+    }
+    assertCompulsoryInitialBill(bill.items || bill.items_breakdown || []);
+    if (bill.optional_services?.length) throw new Error('Add optional services on a saved invoice.');
+    const items = verifiedItems(snapshot,key,bill.items || bill.items_breakdown || snapshot.feeSchedule[key].baseBill);
+    const lines = items.map(({serviceId,...row})=>({...row,catalog_item_id:serviceId,is_optional:false}));
+    const base = items.reduce((sum,item)=>sum+Math.round(item.amount*100),0)/100;
+    if (batch) {
+      const due = bill.due_date || bill.dueDate;
+      if (!due) throw new Error('Enter the verified bill due date.');
+      const arrears = Number(bill.arrears_brought_forward ?? 0);
+      const discount = Number(bill.scholarship_discount ?? 0);
+      const total = Math.round((base+arrears-discount)*100)/100;
+      if (!(total>0) || (bill.total_payable!=null && Number(bill.total_payable)!==total)) throw new Error(changed);
+      Object.assign(payload,splitBillItemsForStudentLedger(items),{
+        due_date:due,items_breakdown:lines,total_payable:total,
+        arrears_brought_forward:arrears,scholarship_discount:discount,
+        apply_to_all_enrolled:bill.apply_to_all_enrolled ?? true,bill_template_id:bill.bill_template_id,
+        exclude_student_ids:[...new Set([...(bill.exclude_student_ids || []),...existing.map(row=>row.student_uuid || row.student_id || row.studentId)])].sort(),
+      });
+    } else {
+      if (existing.some(row=>!student || (row.student_uuid || row.student_id || row.studentId)===student)) throw new Error(duplicate);
+      if ((bill.total_amount ?? bill.totalAmount) != null && Number(bill.total_amount ?? bill.totalAmount)!==base) throw new Error(changed);
+      Object.assign(payload,{student_id:student || '',student_name:bill.student_name || bill.studentName || '',items:lines,total_amount:base});
+    }
+    let raw;
+    try {
+      raw = await request(batch?'/finance/bills/batch':'/finance/bills/post',{method:'POST',
+        headers:batch?{'Idempotency-Key':await billingRetryKey(payload)}:{},body:JSON.stringify(payload)});
+    } catch(error) { throw billingError(error,query,true); }
+    const result = raw.data || raw;
+    const count = batch ? result.students_billed_count : result.created;
+    const rows = batch ? result.bill_ids : result.bills;
+    if (result.success!==true || !Number.isInteger(count) || count<=0 || !Array.isArray(rows) || rows.length!==count ||
+        (!batch && (rows.some(row=>!row?.id) || new Set(rows.map(row=>row.id)).size!==count)) ||
+        (batch && (Math.round(Number(result.total_amount_billed)*100)!==Math.round(payload.total_payable*100)*count || new Set(rows).size!==count || rows.some(id=>!id))))
+      throw new Error('Class billing was not confirmed. Reconcile the ledger before retrying.');
+    return result;
+  } finally { postingBills.delete(scope); }
 }

@@ -6,7 +6,7 @@ import { savedBillItems } from '../../lib/savedBillItems';
 import { money } from '../../lib/accountingRules';
 import './SavedBillManager.css';
 
-export default function BillItemEditor({ bill, onSaved }) {
+export default function BillItemEditor({ bill, onSaved, onConflict }) {
   const original = savedBillItems(bill);
   const [items, setItems] = useState(() => original);
   const [reason, setReason] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
@@ -25,7 +25,9 @@ export default function BillItemEditor({ bill, onSaved }) {
     if (reason.trim().length < 3) {setError('Enter a reason with at least 3 characters.'); return;}
     setBusy(true); setError('');
     try { await api.reviseBillItems(bill.id,{expected_version:bill.version,reason:reason.trim(),items:items.map(item=>({...item,amount:Number(item.amount)}))},key); await onSaved(); }
-    catch(err) {setError(/historical line.*posting account/i.test(err.message) ? 'Changes were not saved. An existing bill item has no verified active accounting account. Accounts must reconcile its original posting account on the server before this bill can be edited. Your entered changes are still shown here.' : err.message);} finally {setBusy(false);}
+    catch(err) {
+      if ([404,409].includes(err.status)) await onConflict?.().catch(()=>{});
+      setError(/historical line.*posting account/i.test(err.message) ? 'Changes were not saved. An existing bill item has no verified active accounting account. Accounts must reconcile its original posting account on the server before this bill can be edited. Your entered changes are still shown here.' : err.message);} finally {setBusy(false);}
   }}>
     <div className="be-intro"><h3>Bill items</h3><p>Change an amount below, or add an optional service such as bus or feeding.</p></div>
     {unavailable && <p className="bm-warning" role="alert">{!original.length ? 'This record has no saved fee breakdown. Ask the backend administrator to restore its invoice items before editing.' : 'This bill is missing its revision version. The backend must return it before changes can be saved.'}</p>}

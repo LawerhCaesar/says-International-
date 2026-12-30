@@ -136,9 +136,9 @@ test('corrections require invoice identity and cancellation uses a separate endp
  assert.ok(calls[0].url.endsWith('/finance/fees/invoice/adjust'));assert.equal(calls[0].options.headers['Idempotency-Key'],'stable-key');
  await api.cancelStudentBill('invoice','Duplicate','cancel-key');assert.ok(calls[1].url.endsWith('/finance/fees/invoice/cancel'));
 });
-test('unfinished bulk billing makes no backend request',async()=>{
+test('incomplete bulk billing makes no backend request',async()=>{
  let calls=0;globalThis.fetch=async()=>{calls++;return json({});};
- await assert.rejects(api.postClassBillsBatch({classLevel:'Basic 1'}),/approved fee structures/);assert.equal(calls,0);
+ await assert.rejects(api.postClassBillsBatch({classLevel:'Basic 1'}),/academic period/);assert.equal(calls,0);
 });
 
 test('failed admission retries keep one key and still reach the backend', async () => {
@@ -149,17 +149,29 @@ test('failed admission retries keep one key and still reach the backend', async 
   assert.equal((await api.submitApplication(body)).id,'saved-app');
   assert.equal(keys.length,2);assert.equal(keys[0],keys[1]);
 });
+function mockBilling(write, items, students=[], accounts=[]) {
+  globalThis.fetch=async(url,opts)=>{
+    const {pathname,searchParams:q}=new URL(url,'http://localhost');
+    if (pathname.endsWith('/fees')) return json({studentFees:accounts});
+    if (pathname.endsWith('/students')) return json(students);
+    if (pathname.endsWith('/readiness')) return json({ready:true,schedule_version:1,schedule_key:'Basic 1',compulsory_count:items.length});
+    if (pathname.endsWith('/fee-templates')) return json({academicYear:q.get('academicYear'),academicTerm:q.get('academicTerm'),version:1,stationerySchedule:[],
+      feeSchedule:{'Basic 1':{baseBill:items.map((row,i)=>({...row,id:'fee'+i,account_code:'TU'})),optionalBills:[]}}});
+    return write(url,opts);
+  };
+}
+const billingStudentId = '11111111-1111-4111-8111-111111111111';
 test('bill retries retain amount and key, and mismatched totals never post', async () => {
   const calls=[];let fail=true;
-  globalThis.fetch=async(url,opts)=>{calls.push({body:JSON.parse(opts.body),key:opts.headers['Idempotency-Key']});return fail?json({detail:'Unavailable'},503):json({bill_id:'bill',total_payable:123.45});};
-  const bill={studentId:'student-uuid',academicYear:'2026/2027',term:'Term 1',items:[{details:'Tuition',amount:100},{details:'Stationery',amount:23.45}],totalAmount:123.45,dueDate:'2027-01-01'};
+  const bill={studentId:billingStudentId,classLevel:'Basic 1',academicYear:'2026/2027',term:'Term 1',items:[{details:'Tuition',amount:100},{details:'Stationery',amount:23.45}],totalAmount:123.45,dueDate:'2027-01-01'};
+  mockBilling(async(url,opts)=>{calls.push({body:JSON.parse(opts.body),key:opts.headers['Idempotency-Key']});return fail?json({detail:'Unavailable'},503):json({invoice_id:'invoice',total_payable:123.45},201);},bill.items);
   await assert.rejects(api.postStudentAcademicBill(bill));fail=false;await api.postStudentAcademicBill(bill);
   assert.equal(calls[0].key,calls[1].key);assert.equal(calls[1].body.total_payable,123.45);
   assert.equal(calls[1].body.tuition_fee+calls[1].body.stationery_fee,123.45);
   await assert.rejects(api.postStudentAcademicBill({...bill,totalAmount:150}),/total must equal/);assert.equal(calls.length,2);
-  globalThis.fetch=async()=>json({bill_id:'wrong',total_billed:1800});
+  mockBilling(()=>json({invoice_id:'wrong',total_billed:1800},201),bill.items);
   await assert.rejects(api.postStudentAcademicBill(bill),/different bill amount/);
-  globalThis.fetch=async()=>json({success:true});
+  mockBilling(()=>json({id:'only-academic-bill',total_billed:123.45},201),bill.items);
   await assert.rejects(api.postStudentAcademicBill(bill),/did not confirm/);
 });
 
@@ -432,12 +444,11 @@ test('bill posts use each learner period instead of an old shared year', async (
  setAuthToken('opaque-token');
  const students=[{id:'11111111-1111-4111-8111-111111111111',level:'Basic 1',billingAcademicYear:'2026/2027',billingTerm:'Term 1'},{id:'22222222-2222-4222-8222-222222222222',level:'Basic 1',billingAcademicYear:'2025/2026',billingTerm:'Term 2'}];
  const posted=[];
- globalThis.fetch=async(url,opts)=>{
-  if(url.includes('/students'))return json(students);
+ mockBilling((url,opts)=>{
   const body=JSON.parse(opts.body);posted.push(body);
-  return json({bill_id:body.student_id,total_payable:100});
- };
- const result=await api.persistPostedAcademicBills({students,items:[{details:'Tuition',amount:100}],totalAmount:100,academicYear:'2025/2026',term:'Term 3'});
+  return json({invoice_id:body.student_id,total_payable:100},201);
+ },[{details:'Tuition',amount:100}],students);
+ const result=await api.persistPostedAcademicBills({students,dueDate:'2027-01-15',items:[{details:'Tuition',amount:100}],totalAmount:100,academicYear:'2025/2026',term:'Term 3'});
  assert.equal(result.posted,2);
  assert.deepEqual(posted.map(row=>[row.academic_year,row.term]),[['2026/2027','Term 1'],['2025/2026','Term 2']]);
  await assert.rejects(api.postStudentAcademicBill({studentId:students[0].id,items:[{details:'Tuition',amount:100}],totalAmount:100}),/registered academic year/);
@@ -540,37 +551,39 @@ test('UAC create and edit reject missing or invalid phone before making requests
 });
 
 test('single then overlapping bulk uses saved item IDs, skips only duplicate invoices and keeps other conflicts visible', async () => {
-  const students = [1,2,3].map(n => ({studentId:'S' + n,level:'Basic 1',classSection:'A'}));
+  const students = [1,2,3].map(n => ({id:crypto.randomUUID(),studentId:'S' + n,level:'Basic 1',classSection:'A'}));
   const posted = new Set();
   let reads = 0;
   const requests = [];
   const items = [{details:'Feeding',amount:25},{details:'Stationery',amount:5.25}];
   globalThis.fetch = async (url, opts) => {
+    if (url.includes('/readiness?')) return json({ready:true,schedule_version:1,schedule_key:'Basic 1A',compulsory_count:2});
+    if (url.includes('/fees?')) return json({studentFees:[]});
     if (url.includes('/fee-templates?')) {
       reads++;
       return json({academicYear:'2026/2027',academicTerm:'Term 1',version:1,stationerySchedule:[],
-        feeSchedule:{'Basic 1A':{baseBill:items.map((item,i)=>({...item,id:'fee'+i})),optionalBills:[]}}});
+        feeSchedule:{'Basic 1A':{baseBill:items.map((item,i)=>({...item,id:'fee'+i,account_code:'INC'})),optionalBills:[]}}});
     }
     if (!url.endsWith('/finance/bills/student')) return json(students);
     const bill = JSON.parse(opts.body);
     requests.push(bill);
-    if (bill.student_id === 'S3') return json({detail:'An existing fee ledger must be reconciled before issuing an accrual invoice'},409);
+    if (bill.student_id === students[2].id) return json({detail:'An existing fee ledger must be reconciled before issuing an accrual invoice'},409);
     if (posted.has(bill.student_id)) return json({detail:'Bill for student S1 (2026/2027 Term 1) already exists (Invoice: INV-1)'},409);
     posted.add(bill.student_id);
-    return json({bill_id:'bill-'+bill.student_id,fee_id:'ledger-'+bill.student_id,total_billed:30.25});
+    return json({bill_id:'bill-'+bill.student_id,fee_id:'ledger-'+bill.student_id,total_billed:30.25},201);
   };
-  const post = targets => api.persistPostedAcademicBills({students:targets,items,academicYear:'2026/2027',term:'Term 1',verifyCatalogue:true});
+  const post = targets => api.persistPostedAcademicBills({students:targets,items,dueDate:'2027-01-15',academicYear:'2026/2027',term:'Term 1',verifyCatalogue:true});
   assert.equal((await post([students[0]])).posted,1);
   const bulk = await post([...students,students[1]]);
   assert.deepEqual([bulk.posted,bulk.skipped,bulk.failed],[1,1,1]);
   assert.match(bulk.errors[0],/reconciled/);
-  assert.deepEqual(bulk.billIds,['ledger-S2']);
+  assert.deepEqual(bulk.billIds,['ledger-'+students[1].id]);
   assert.equal(reads,2);
   assert.equal(requests.length,4);
   for (const body of requests) {
     assert.equal(body.class_level,'Basic 1');
-    assert.equal(body.class_section,'A');
-    assert.deepEqual(body.items_breakdown,items.map((item,i)=>({...item,is_optional:false,catalog_item_id:'fee'+i})));
+    assert.equal(body.class_section,'Basic 1A');
+    assert.deepEqual(body.items_breakdown,items.map((item,i)=>({...item,account_code:'INC',is_optional:false,catalog_item_id:'fee'+i})));
     assert.deepEqual(body.optional_services,[]);
     assert.equal(body.total_payable,30.25);
   }
@@ -578,8 +591,8 @@ test('single then overlapping bulk uses saved item IDs, skips only duplicate inv
 
 test('concurrent bill submissions send one request, and invalid amounts cannot post', async () => {
   let count = 0;
-  globalThis.fetch = async () => { count++; return json({bill_id:'B',total_billed:20}); };
-  const bill = {studentId:'S1',academicYear:'2026/2027',term:'Term 1',items:[{details:'Tuition',amount:20}]};
+  mockBilling(()=>{ count++; return json({fee_id:'B',total_billed:20},201); },[{details:'Tuition',amount:20}]);
+  const bill = {studentId:billingStudentId,dueDate:'2027-01-15',classLevel:'Basic 1',academicYear:'2026/2027',term:'Term 1',items:[{details:'Tuition',amount:20}]};
   const results = await Promise.allSettled([api.postStudentAcademicBill(bill),api.postStudentAcademicBill(bill)]);
   assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
   await assert.rejects(api.persistPostedAcademicBills({items:[{details:'Fee',amount:1.555}]}),/two decimal/);
@@ -592,4 +605,73 @@ test('sub admins cannot submit teaching allocations', async () => {
   globalThis.fetch=async()=>{calls++;return json({});};
   await assert.rejects(api.setStaffAllocations('staff',[],[],'teacher'),{status:403});
   assert.equal(calls,0);
+});
+
+test('a fee account with no invoice preserves verified adjustments and a paid invoice blocks another post',async()=>{
+  const items=[{details:'Tuition',amount:100}];
+  const bill={studentId:billingStudentId,academicYear:'2026/2027',term:'Term 1',classLevel:'Basic 1A',items};
+  const account={student_uuid:billingStudentId,studentId:'TEST-1',academicYear:bill.academicYear,term:bill.term,
+    billedAmount:0,paidAmount:0,tuition_fee:0,dueDate:'2027-01-15',arrears_brought_forward:15,scholarshipDiscount:5};
+  let writes=0;
+  mockBilling((url,opts)=>{
+    const payload=JSON.parse(opts.body);
+    assert.equal(payload.total_payable,110);
+    assert.equal(payload.due_date,account.dueDate);
+    assert.equal(payload.class_section,'Basic 1A');
+    writes++;
+    return json({fee_id:'saved',total_billed:110},201);
+  },items,[],[account]);
+  await api.postStudentAcademicBill(bill);
+  Object.assign(account,{paidAmount:110,billedAmount:110});
+  await assert.rejects(api.postStudentAcademicBill(bill),/already been prepared/);
+  assert.equal(writes,1);
+  assert.equal(account.paidAmount,110);
+});
+
+test('section batch and class requests require confirmed counts and preserve exact retry keys',async()=>{
+  const items=[{details:'Tuition',amount:100}];
+  const input={class_level:'Basic 1',class_section:'Basic 1A',academic_year:'2026/2027',term:'Term 1',due_date:'2027-01-15',items};
+  const keys=[];
+  let success=false;
+  mockBilling((url,opts)=>{
+    const payload=JSON.parse(opts.body);
+    assert.equal(payload.class_section,'Basic 1A');
+    assert.equal(payload.class_level,'Basic 1');
+    if (url.endsWith('/batch')) {
+      keys.push(opts.headers['Idempotency-Key']);
+      assert.deepEqual(payload.optional_services,[]);
+      assert.equal(payload.items_breakdown[0].catalog_item_id,'fee0');
+      assert.equal(payload.total_payable,100);
+      return json({success:true,students_billed_count:2,total_amount_billed:200,bill_ids:success?['a','b']:['a']},201);
+    }
+    assert.equal(payload.items[0].catalog_item_id,'fee0');
+    return json({success:true,created:1,bills:success?[{id:'a'}]:[]},201);
+  },items);
+  await assert.rejects(api.postClassBillsBatch(input),/Reconcile/);
+  await assert.rejects(api.postAcademicBill(input),/Reconcile/);
+  success=true;
+  await api.postClassBillsBatch(input);
+  await api.postAcademicBill(input);
+  assert.ok(keys[0]);
+  assert.deepEqual(keys,[keys[0],keys[0]]);
+});
+
+test('wrong HTTP status and changed rates cannot confirm student billing',async()=>{
+  const items=[{details:'Tuition',amount:100}];
+  const input={class_level:'Basic 1A',student_id:billingStudentId,academic_year:'2026/2027',term:'Term 1',due_date:'2027-01-15',items};
+  let writes=0;
+  mockBilling(()=>{writes++;return json({invoice_id:'saved',total_billed:100},200);},items);
+  await assert.rejects(api.postStudentAcademicBill(input),/did not confirm/);
+  await assert.rejects(api.postStudentAcademicBill({...input,items:[{...items[0],amount:99}]}),/changed/);
+  assert.equal(writes,1);
+});
+
+test('readiness displays backend permission and structured validation messages',async()=>{
+  const query={class_level:'Basic 1',class_section:'Basic 1A',academic_year:'2026/2027',term:'Term 1'};
+  globalThis.fetch=async()=>json({detail:'Wrong allocation'},403);
+  await assert.rejects(api.getBillReadiness(query),/Wrong allocation.*Basic 1A.*Head Admin/);
+  globalThis.fetch=async()=>json({detail:[{loc:['query','term'],msg:'Invalid period'}]},422);
+  await assert.rejects(api.getBillReadiness(query),/Invalid period/);
+  globalThis.fetch=async()=>json({detail:'Expired'},401);
+  await assert.rejects(api.getBillReadiness(query),/sign in again/i);
 });

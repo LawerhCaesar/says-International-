@@ -1,3 +1,6 @@
+import {useBillReadiness} from '../components/Finance/useBillReadiness';
+import {learnerBillingClass} from '../lib/billingSetup';
+import {duplicate,schoolDueDate} from '../lib/billingChecks';
 import { billCatalogueClass } from '../lib/billCatalogue';
 import { studentSavedBills as savedTermBills } from '../lib/studentSavedBills';
 import Payroll from '../components/Payroll/Payroll';
@@ -1664,25 +1667,35 @@ function PrepareStudentAcademicBillForm({ setM, students = [] }) {
   };
 
   // Post Compulsory Bill to Student Journal
+  const selectedLearner = students.find(row => enrollmentSid && [row.studentId,row.id,row.studentUuid].includes(enrollmentSid));
+  const journalTerm = 'Term ' + currTerm.match(/[123]/)?.[0];
+  const journalClass = formCurrentClass || currClass || selectedLearner?.level;
+  const journalScope = learnerBillingClass({level:journalClass,classSection:formSubClass || selectedLearner?.classSection});
+  const journalCheck = useBillReadiness(currYear,journalTerm,[journalScope],
+    selectedLearner?.studentUuid || selectedLearner?.id, null, !!selectedLearner,()=>portalData.refreshBackendData());
+  const [journalDates,setJournalDates] = useState({});
+  const journalPeriod = currYear+journalTerm;
+  const journalDue = journalDates[journalPeriod] ?? schoolDueDate(academicSettings,currYear,journalTerm);
+  const journalIssue = !selectedLearner ? 'Select a student to verify billing.' : journalCheck.issue ||
+    (!journalDue && 'Enter the verified bill due date.');
   const journalPostLock = useRef(false);
   const [journalPosting, setJournalPosting] = useState(false);
   const handlePostToJournal = async () => {
-    if (journalPostLock.current) return;
+    if (journalPostLock.current || journalIssue) return;
     journalPostLock.current = true; setJournalPosting(true);
     try {
       if (!enrollmentSid) throw new Error('Select a database student before posting a bill.');
       if (!portalData?.postAcademicBill) throw new Error('Database billing is unavailable. No bill was posted.');
       const persist = await portalData.postAcademicBill({
         studentName: formStudentName, studentId: enrollmentSid,
-        classLevel: formCurrentClass || currClass,
+        classLevel: journalScope, dueDate:journalDue,
         items: billItems.map(item => ({ details: item.description, amount: item.fee })),
         totalAmount: compulsoryTotal + otherTotal,
-        term: currTerm,
+        term: journalTerm,
         academicYear: currYear,
-        verifyCatalogue: 'individual',
       });
       if (persist?.skipped && !persist.failed) {
-        setJournalStatusNotice('Already billed for this term. No duplicate posted.');
+        setJournalStatusNotice(duplicate);
         return;
       }
       if (persist?.failed || persist?.reconciliationPending || !((persist?.posted || 0) + (persist?.skipped || 0))) {
@@ -2131,11 +2144,14 @@ function PrepareStudentAcademicBillForm({ setM, students = [] }) {
             </div>
 
             <div style={{ padding: 12 }}>
+              <label>Bill due date <input type="date" value={journalDue}
+                onChange={event=>setJournalDates({...journalDates,[journalPeriod]:event.target.value})}/></label>
+              {journalIssue && <p role="status">{journalIssue}</p>}
               {/* Action Buttons Row 1 */}
               <div style={{ display: 'flex', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
                 <button
                   type="button"
-                  disabled={journalPosting}
+                  disabled={journalPosting || !!journalIssue}
                   onClick={handlePostToJournal}
                   style={{
                     padding: '8px 14px',
@@ -9505,12 +9521,20 @@ function PrintAllPostClassStudentsBillsForm({ setM }) {
       s.name.toLowerCase().includes(searchText.toLowerCase())
   );
 
+  const batchLevels = postSubClass==='All' ? [...new Set(classStudents.map(row=>learnerBillingClass(row.student)))] : [postSubClass];
+  const batchCheck = useBillReadiness(postYear,postTerm,batchLevels.length ? batchLevels : [postClass],null,null,true,
+    ()=>portalData.refreshBackendData());
+  const [batchDates,setBatchDates] = useState({});
+  const batchPeriod = postYear+postTerm;
+  const batchDue = batchDates[batchPeriod] ?? schoolDueDate(portalData.academicSettings,postYear,postTerm);
+  const batchIssue = batchCheck.issue || (!batchDue && 'Enter the verified bill due date.');
+
   const handlePreviewBills = () => {
     setSubTitleText(`Academic Year ${postYear} · ${postTerm} · Class: ${postClass} - ${postSubClass}`);
   };
 
   const handlePostClassBills = async () => {
-    if (batchBusy) return;
+    if (batchBusy || batchIssue) return;
     setBatchBusy(true);
     setBatchNotice('');
     try {
@@ -9540,7 +9564,7 @@ function PrintAllPostClassStudentsBillsForm({ setM }) {
       let skipped = filteredStudents.length - targets.length;
       const errors = [];
       for (const batch of batches) {
-        const result = await portalData.postAcademicBill({...batch, academicYear:postYear, term:postTerm, verifyCatalogue:true});
+        const result = await portalData.postAcademicBill({...batch, academicYear:postYear, term:postTerm, dueDate:batchDue, expectedCatalogueVersion:snapshot.version});
         posted += result.posted;
         skipped += result.skipped;
         errors.push(...result.errors);
@@ -9666,11 +9690,14 @@ function PrintAllPostClassStudentsBillsForm({ setM }) {
                 type="button"
                 onClick={handlePostClassBills}
                 title="Review saved rates for the filtered students before posting"
-                disabled={batchBusy || !filteredStudents.length}
+                disabled={batchBusy || !!batchIssue || !filteredStudents.length}
                 style={{ width: '100%', padding: '6px 8px', background: '#0f3a4b', color: '#fff', border: '1px solid #0f3a4b', borderRadius: 3, fontWeight: 800, fontSize: 11, cursor: batchBusy ? 'wait' : 'pointer' }}
               >
                 {batchBusy ? 'Posting class bills…' : 'Post class bills to ledger'}
               </button>
+              <label>Bill due date <input type="date" value={batchDue}
+                onChange={event=>setBatchDates({...batchDates,[batchPeriod]:event.target.value})}/></label>
+              {batchIssue && <p role="status">{batchIssue}</p>}
               {batchNotice && (
                 <div style={{ fontSize: 10.5, fontWeight: 700, color: '#0f3a4b' }}>{batchNotice}</div>
               )}

@@ -1,14 +1,14 @@
 import { billingPeriod, billingPeriodLabel } from './billingPeriod.js';
-import { savedBillItems } from './savedBillItems.js';
+import { preparedInvoice } from './billingChecks.js';
 
 // Invoice snapshots, never class rates, are authoritative after a bill is posted.
 export function studentSavedBills(bills, student, period) {
   if (!student) return [];
   const ids = [student.id, student.studentId, student.studentUuid].filter(Boolean).map(String);
   const label = billingPeriodLabel(period);
-  return bills.filter(bill => ids.includes(String(bill.studentId || bill.student_id)) &&
+  return bills.filter(bill => ids.includes(String(bill.studentUuid || bill.student_uuid || bill.studentId || bill.student_id)) &&
     billingPeriodLabel(billingPeriod(bill)) === label &&
-    (savedBillItems(bill).length > 0 || Number(bill.billedAmount ?? bill.billed_amount ?? 0) !== 0 || Number(bill.paidAmount ?? bill.paid_amount ?? 0) !== 0));
+    preparedInvoice(bill));
 }
 
 // Use posted charges for billed students and the compulsory quote for unbilled students.

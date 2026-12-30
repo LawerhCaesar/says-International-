@@ -7,6 +7,7 @@ const snapshot={academicYear:'2026/2027',academicTerm:'Term 1',version:3,feeSche
 test('fee save keeps other sections and stationery, checks version and actual readback',async()=>{
   const receipt={...snapshot,version:4,feeSchedule:{...snapshot.feeSchedule,'Basic 1A':rates}};
   const api={
+    incomeAccounts:async()=>[{code:"INC",type:"income",status:"active"}],
     saveFeeTemplates:async input=>{
       assert.equal(input.expectedVersion,3);
       assert.deepEqual(input.stationerySchedule,snapshot.stationerySchedule);
@@ -37,10 +38,36 @@ test('single and bulk require a saved class, accounts, scope, period and catalog
   }
 });
 
-test('all-class billing requires explicit server confirmation and stops at Basic 9',async()=>{
-  const {billingClass,allBillingClasses}=await import('../src/lib/billingSetup.js');
-  for(const main_class of ['',allBillingClasses]) assert.equal(billingClass({main_class}),'');
-  const permission=billingClass({role:'sub_admin',billing_all_classes:true});
-  for(const name of ['Creche','Nursery 2','KG 1B','Basic 1','Basic 9A'])assert.ok(coversClass(permission,name));
-  for(const name of ['Basic 10','SHS 1',''])assert.ok(!coversClass(permission,name));
+test('legacy school-wide flag cannot bypass billing allocation',async()=>{
+  const {billingClass}=await import('../src/lib/billingSetup.js');
+  assert.equal(billingClass({role:'sub_admin',billing_all_classes:true}),'');
+  assert.equal(billingClass({role:'sub_admin',billing_all_classes:true,mainClass:'Basic 1A'}),'Basic 1A');
+  assert.ok(!coversClass('Basic 1A','Basic 1B'));
+  assert.ok(coversClass('Basic 1','Basic 1B'));
+});
+
+test('readiness cannot substitute a sibling, another period or a parent for a broken override', async()=>{
+  const {verifiedSchedule,billingQuery}=await import('../src/lib/billingChecks.js');
+  const query=billingQuery(snapshot.academicYear,snapshot.academicTerm,'Basic 1','A');
+  const saved={...snapshot,feeSchedule:{...snapshot.feeSchedule,'Basic 1':rates}};
+  const ready={ready:true,schedule_key:'Basic 1',schedule_version:snapshot.version,compulsory_count:1};
+  assert.equal(verifiedSchedule(saved,query,ready),'Basic 1');
+  assert.equal(verifiedSchedule(saved,query,{...ready,class_section:'A'}),'Basic 1');
+  assert.throws(()=>verifiedSchedule(saved,query,{...ready,class_section:'B'}));
+  assert.throws(()=>verifiedSchedule(saved,query,{...ready,schedule_key:'Basic 1B'}));
+  assert.throws(()=>verifiedSchedule(saved,query,{...ready,term:'Term 2'}));
+  assert.throws(()=>verifiedSchedule(snapshot,query,ready));
+  saved.feeSchedule['Basic 1A']={baseBill:[]};
+  assert.throws(()=>verifiedSchedule(saved,query,ready));
+  saved.feeSchedule['Basic 1A']=rates;
+  assert.equal(verifiedSchedule(saved,query,{...ready,schedule_key:'Basic 1A'}),'Basic 1A');
+});
+
+test('conflicting, inactive and non-income account mappings stop the template write',async()=>{
+  for(const change of [{status:'inactive'},{type:'asset'},{id:'other'},{name:'Other'}]){
+    const account={code:'INC',id:'test',name:'Tuition',status:'active',type:'income',...change};
+    const config={...rates,baseBill:[{...rates.baseBill[0],account_id:'test',account_name:'Tuition'}]};
+    await assert.rejects(saveVerifiedRates({incomeAccounts:async()=>[account],saveFeeTemplates:()=>assert.fail('unexpected write')},
+      snapshot,'Basic 1B',config),/verified active income/);
+  }
 });
