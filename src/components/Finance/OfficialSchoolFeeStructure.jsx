@@ -1,4 +1,6 @@
-import FeeTemplateSync from './FeeTemplateSync';
+import BillingAllocation from './BillingAllocation';
+import {coversClass, postingProblem} from '../../lib/billingSetup';
+import FeeTemplateSync, {useBillingSetup} from './FeeTemplateSync';
 import { savedBillItems } from '../../lib/savedBillItems';
 import { csvExport } from '../../lib/accountingRules';
 import { downloadText } from './AccountingUI';
@@ -626,27 +628,9 @@ function cloneClassSchedule(schedule, key) {
   return JSON.parse(JSON.stringify(source));
 }
 
-function relatedClassScheduleKeys(key) {
-  const raw = String(key || '').trim();
-  if (!raw) return [];
-  const base = raw.replace(/\s*[AB]$/i, '');
-  const keys = new Set([raw, base]);
-  if (/^(Basic|Nursery|Kindergarten)\s*\d/i.test(base) || /^KG\s*\d/i.test(base)) {
-    keys.add(`${base}A`);
-    keys.add(`${base}B`);
-  }
-  const basicNum = base.match(/^Basic\s*([1-9])$/i);
-  if (basicNum) keys.add(`Grade ${basicNum[1]}`);
-  return [...keys];
-}
-
 function patchClassSchedule(prev, key, updater) {
-  const next = updater(cloneClassSchedule(prev, key));
-  const updated = { ...prev };
-  relatedClassScheduleKeys(key).forEach((relatedKey) => {
-    updated[relatedKey] = JSON.parse(JSON.stringify(next));
-  });
-  return updated;
+  // Each saved section owns its catalogue identities and account references.
+  return { ...prev, [key]: updater(cloneClassSchedule(prev, key)) };
 }
 
 function loadFeeSchedule() {
@@ -936,7 +920,47 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     setTimeout(() => setSuccessMsg(''), 3000);
   };
 
+  const delegated = getAuthUser()?.role === 'sub_admin' || adminRole === 'sub_admin';
+  const [allocationOpen,setAllocationOpen] = useState(false);
+  const [posting,setPosting] = useState(false);
+  const postingLock = React.useRef(false);
+  const [chosenPeriod,setChosenPeriod] = useState('');
+  const periods = [periodForStudent(), ...liveClassStudents.map(periodForStudent)];
+  const availablePeriods = [...new Map(periods.filter(p=>p.academicYear).map(p=>[billingPeriodLabel(p),p])).values()];
+  const period = availablePeriods.find(p=>billingPeriodLabel(p)===chosenPeriod) || periodForStudent();
+  const setup = useBillingSetup(period.academicYear,period.term,delegated);
+  const allocationIssue = delegated && !coversClass(setup.allocation,selectedClassKey);
+  const setupIssue = !portalData.lastSyncedAt || portalData.showingCachedData || portalData.syncErrors?.settingsRes ? 'Refresh the school settings before posting.' : posting ? 'Posting bills…' : setup.busy ? 'Checking billing setup…' : setup.error ||
+    (allocationIssue ? 'Ask Head Admin to allocate this billing class.' : '');
+  const checkTargets = (targets,rates,individual,requested=selectedClassKey) => setupIssue ||
+    postingProblem(setup.snapshot,targets,periodForStudent,requested,rates,individual,setup.allocation);
+  const bulkIssue = checkTargets(includedWholeClassForPrint,sharedClassData,false);
+  const singleIssue = preparingStudentBill ? checkTargets([preparingStudentBill],activeClassData,!!studentBillDrafts[studentDraftKey]) : '';
+  const currentIssue = studentDraftKey ? singleIssue : bulkIssue;
+  const advancedBlocked = !!setupIssue || !setup.snapshot?.version ||
+    !!postingProblem(setup.snapshot,[{level:baseClassKey,classSection:selectedClassKey}],()=>period,
+      selectedClassKey,sharedClassData,false,setup.allocation);
+  const openRates = () => {
+    setIsPostingModalOpen(false);
+    setActiveBillingView('master_schedule');
+    requestAnimationFrame(()=>document.getElementById('billing-rates')?.scrollIntoView({block:'center'}));
+  };
+
   const postIncludedBills = async options => {
+    if (postingLock.current) return;
+    const issue = checkTargets(options.targetStudents,{baseBill:options.items},!!options.studentId && !!studentBillDrafts[studentDraftKey],options.classLevel);
+    if (issue) { alert(issue); return; }
+    postingLock.current=true;
+    setPosting(true);
+    try {
+      return await submitIncludedBills({...options,expectedCatalogueVersion:setup.snapshot.version});
+    } finally {
+      postingLock.current=false;
+      setPosting(false);
+    }
+  };
+
+  const submitIncludedBills = async options => {
     const targets = options.targetStudents.filter(student =>
       !studentSavedBills(studentFees, student, periodForStudent(student)).some(fee =>
         fee.term && Number(fee.billedAmount ?? fee.billed_amount) > 0 && !/cancel|void|revers/i.test(fee.status || '')));
@@ -1275,8 +1299,8 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
   };
 
   // Handle Post Academic Bill to Student Ledger & Accounts
-  const handlePostBillToLedger = async (targetStudent = null) => {
-    let studentToUse = targetStudent;
+  const advancedSelection = () => {
+    let studentToUse = null;
     let scopeLabel = '';
     let targetStudentsList = [];
 
@@ -1311,6 +1335,13 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     }
 
     const postingRates = postTargetScope === 'student' && studentToUse === preparingStudentBill ? activeClassData : sharedClassData;
+    return {studentToUse,scopeLabel,targetStudentsList,postingRates};
+  };
+  const advanced = isPostingModalOpen && advancedSelection();
+  const advancedIssue = advanced && checkTargets(advanced.targetStudentsList,advanced.postingRates,
+    postTargetScope==='student' && advanced.studentToUse===preparingStudentBill && !!studentBillDrafts[studentDraftKey]);
+  const handlePostBillToLedger = async () => {
+    const {studentToUse,scopeLabel,targetStudentsList,postingRates} = advanced;
     const optionalItemsToPost = []; // Add optional services later on the individual saved invoice.
 
     const allItemsToPost = postingRates.baseBill || [];
@@ -1661,6 +1692,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
             className="fee-btn"
             style={{ background: '#16a34a', color: '#fff', fontWeight: 800 }}
             onClick={handleBulkPostToClass}
+            disabled={!!bulkIssue} title={bulkIssue}
           >
             <FileText size={15} /> ⚡ Bulk Post to Class
           </button>
@@ -1676,12 +1708,27 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
           <button
             className="fee-btn"
             style={{ background: '#0f3a4b', color: '#fff', fontWeight: 700 }}
-            onClick={() => setIsPostingModalOpen(true)}
+            disabled={advancedBlocked} onClick={() => setIsPostingModalOpen(true)}
           >
             <Send size={14} /> Advanced Post Dialog
           </button>
         </div>
       </div>
+
+      <section className="billing-setup no-print" aria-label="Billing setup">
+        <strong>{selectedClassKey} · {billingPeriodLabel(period)} {setup.snapshot && '· Database version '+setup.snapshot.version}</strong>
+        {delegated && <p>Assigned billing class · {setup.allocation || 'Unassigned'}</p>}
+        <p role="status">{currentIssue || 'Saved compulsory rates verified.'}</p>
+        <button type="button" disabled={setup.busy || posting} onClick={openRates}>Open Rates &amp; Schedule</button>
+        <button type="button" disabled={setup.busy || posting} onClick={setup.reload}>Refresh billing setup</button>
+        {!delegated && <button type="button" onClick={()=>setAllocationOpen(!allocationOpen)} aria-expanded={allocationOpen}>Sub Admin billing classes</button>}
+        {allocationIssue && !setup.busy && <button type="button" onClick={()=>document.getElementById('billing-allocation')?.scrollIntoView({block:'center'})}>View billing allocation</button>}
+      </section>
+      {allocationOpen && !delegated && <BillingAllocation/>}
+      {delegated && <div className="billing-setup no-print" id="billing-allocation">
+        <strong>Billing allocation · {setup.allocation || 'Unassigned'}</strong>
+        <p>Head Admin can change the assignment under Official Fee Schedule → Sub Admin billing classes. Refresh billing setup after the change.</p>
+      </div>}
 
       {/* ── TWO-TIERED CLASS & GRADE LEVEL HIERARCHY SELECTOR BAR ── */}
       <div className="fee-selector-bar no-print" style={{
@@ -1926,7 +1973,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
                 <button
                   type="button"
                   onClick={handleBulkPostToClass}
-                  disabled={includedWholeClassForPrint.length === 0}
+                  disabled={!!bulkIssue} title={bulkIssue}
                   style={{
                     padding: '10px 18px',
                     borderRadius: 8,
@@ -2347,6 +2394,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
 
                   <button
                     type="button"
+                    disabled={!savedIndividualBills.length && !!singleIssue} title={savedIndividualBills.length ? undefined : singleIssue}
                     onClick={() => savedIndividualBills.length ? setEditingSavedBills(true) : handleSinglePostToLedger(preparingStudentBill)}
                     style={{ padding: '6px 14px', background: '#16a34a', color: '#ffffff', border: 'none', borderRadius: 6, fontWeight: 900, fontSize: 12, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5 }}
                   >
@@ -2568,9 +2616,11 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
       {/* ══════════════════════════════════════════════════════════════════ */}
       {activeBillingView === 'master_schedule' && (
         <div className="animate-fade-up">
-          <FeeTemplateSync key={selectedClassKey + periodLabel()} {...periodForStudent()}
-            academicTerm={periodForStudent().term} classKey={selectedClassKey} rates={sharedClassData}
-            onLoaded={rates => setSharedFeeSchedule(prev => ({ ...prev, [selectedClassKey]: rates }))} />
+          <label className="no-print">Billing period <select disabled={setup.busy} value={billingPeriodLabel(period)} onChange={e=>setChosenPeriod(e.target.value)}>
+            {availablePeriods.map(p=><option key={billingPeriodLabel(p)}>{billingPeriodLabel(p)}</option>)}
+          </select></label>
+          <FeeTemplateSync key={selectedClassKey + billingPeriodLabel(period)} setup={setup} blocked={allocationIssue || !!setupIssue} classKey={selectedClassKey} rates={sharedClassData}
+            onLoaded={rates => setSharedFeeSchedule(prev => ({ ...prev, [selectedClassKey]: structuredClone(rates) }))} />
           {/* Optional Bills Quick-Add Bar */}
           <div className="no-print" style={{
             background: '#f8fafc',
@@ -3397,6 +3447,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
               </div>
             </div>
 
+            {advancedIssue && <p role="alert">{advancedIssue} <button type="button" onClick={openRates}>Open Rates &amp; Schedule</button></p>}
             <div style={{ display: 'flex', gap: 12 }}>
               <button
                 type="button"
@@ -3407,10 +3458,8 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  const targetStu = postTargetScope === 'student' ? (selectedPostingStudent || preparingStudentBill) : null;
-                  handlePostBillToLedger(targetStu);
-                }}
+                disabled={!!advancedIssue}
+                onClick={handlePostBillToLedger}
                 style={{ flex: 1.5, padding: 12, borderRadius: 8, border: 'none', background: '#16a34a', color: '#fff', fontWeight: 900, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
               >
                 ⚡ Post Bill to Student Ledger Account

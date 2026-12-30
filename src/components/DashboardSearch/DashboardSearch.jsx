@@ -1,5 +1,5 @@
 import { canReadOwnSlip } from '../../services/payroll';
-import { getAuthUser } from '../../services/api';
+import { getAuthUser, isClassTeacherAccount } from '../../services/api';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -94,10 +94,11 @@ export default function DashboardSearch({ activePortal }) {
   }, []);
 
   // Only surface functions that belong to the portal the user is signed in to
+  const classTeacher = isClassTeacherAccount(getAuthUser() || {});
   const allowPayslips = canReadOwnSlip(getAuthUser()?.role);
   const portalItems = useMemo(
-    () => (activePortal ? SEARCH_CATALOG.filter((item) => item.portal === activePortal && (item.id !== 'tea-payslips' || allowPayslips)) : []),
-    [activePortal, allowPayslips]
+    () => (activePortal ? SEARCH_CATALOG.filter((item) => item.portal === activePortal && (item.id !== 'tea-attendance' || classTeacher) && (item.id !== 'tea-payslips' || allowPayslips)) : []),
+    [activePortal, allowPayslips, classTeacher]
   );
 
   const portalLabel = portalItems[0]?.portalLabel || 'this portal';

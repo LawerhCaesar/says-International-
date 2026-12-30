@@ -460,3 +460,27 @@ body.print-individual-bill {
 .fee-roster-status svg { flex-shrink: 0; }
 .fee-roster-status--included { background: #dcfce7; color: #166534; }
 .fee-roster-status--excluded { background: #fef3c7; color: #b45309; }
+
+.billing-setup {
+  margin: 16px 0;
+  padding: 16px 20px;
+  border: 1px solid #cbdbe6;
+  border-radius: 12px;
+  background: #f0f9ff;
+  color: #13354a;
+}
+.billing-setup p { margin: 6px 0; }
+.billing-setup button, .billing-setup select {
+  padding: 8px 12px;
+  border-radius: 7px;
+  border: 1px solid #b2ccdf;
+  margin: 6px 8px 0 0;
+  background: white;
+  color: #075985;
+  font-weight: 600;
+  cursor: pointer;
+}
+.billing-setup button:disabled, .fee-structure-container button:disabled {
+  opacity: .55;
+  cursor: not-allowed !important;
+}

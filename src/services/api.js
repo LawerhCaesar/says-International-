@@ -2242,7 +2242,7 @@ export const api = {
   },
 
   getAcademicSettings: () => request('/academic/settings'),
-  getFeeTemplates: async ({ academicYear, academicTerm }) => feeTemplateSnapshot(await request(`/finance/fee-templates?${new URLSearchParams({academicYear,academicTerm})}`)),
+  getFeeTemplates: async ({ academicYear, academicTerm }) => feeTemplateSnapshot(await request(`/finance/fee-templates?${new URLSearchParams({academicYear,academicTerm})}`, {cache:"no-store"})),
   saveFeeTemplates: async (snapshot) => feeTemplateSnapshot(await request('/finance/fee-templates', {method:'PUT',body:JSON.stringify(snapshot)})),
   updateAcademicSettings: async (settings) => {
     return await request('/academic/settings', {
@@ -2461,6 +2461,7 @@ export const api = {
     billedBy,
     dueDate,
     verifyCatalogue = false,
+    expectedCatalogueVersion,
     useBatch = false,
     excludeStudentIds = [],
     billTemplateId,
@@ -2560,6 +2561,8 @@ export const api = {
         if (!catalogues.has(key)) catalogues.set(key, api.getFeeTemplates({ academicYear: year, academicTerm }));
         const snapshot = await catalogues.get(key);
         if (snapshot.academicYear !== year || snapshot.academicTerm !== academicTerm) throw new Error('Fee catalogue period mismatch.');
+        if (expectedCatalogueVersion != null && snapshot.version !== expectedCatalogueVersion)
+          throw new Error('The saved fee schedule changed. Reload Rates & Schedule before posting.');
         catalogue = resolveBillCatalogue(snapshot, student, classLevel, sanitizedItems, verifyCatalogue === 'individual' && targets.length === 1);
       }
       let lastError = null;

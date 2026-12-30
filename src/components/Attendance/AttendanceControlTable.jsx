@@ -1,3 +1,4 @@
+import { reportClass } from '../../lib/terminalReportRecords';
 import ViewportModal from '../Modal/ViewportModal';
 import React, { useState, useEffect, useRef } from 'react';
 import {
@@ -12,8 +13,17 @@ import { attendanceRows, attendanceDate, saveManualAttendance } from '../../lib/
 
 const INITIAL_ATTENDANCE_LOGS = [];
 
-export default function AttendanceControlTable() {
-  const { onboardedStudents, applications = [] } = usePortalData();
+export default function AttendanceControlTable({teacherClass, roster} = {}) {
+  const { onboardedStudents: allStudents, applications = [] } = usePortalData();
+  const scoped = teacherClass !== undefined;
+  const {level,section} = reportClass(teacherClass || '');
+  const onboardedStudents = scoped ? roster : allStudents;
+  const historyRows = (response, students) => {
+    const rows = attendanceRows(response,students);
+    if (!scoped) return rows;
+    const ids = new Set(students.flatMap(s=>[s.id,s.studentId,s.studentUuid]).filter(Boolean));
+    return rows.filter(row=>ids.has(row.student_id ?? row.studentId));
+  };
   const [activeTab, setActiveTab] = useState('take-attendance'); // 'take-attendance' | 'attendance-records'
 
   // Search & Filters for Taking Attendance
@@ -77,8 +87,8 @@ export default function AttendanceControlTable() {
   const loadAttendance = async () => {
     const sequence = ++historySequence.current;
     try {
-      const response = await api.getAttendanceLogs();
-      const rows = attendanceRows(response, studentsRef.current || []);
+      const response = await api.getAttendanceLogs(scoped ? {class_level:level} : {});
+      const rows = historyRows(response, studentsRef.current || []);
       if (sequence === historySequence.current) {
         historyResponse.current = response;
         setAttendanceLogs(rows);
@@ -95,7 +105,7 @@ export default function AttendanceControlTable() {
     return () => { historySequence.current++; };
   }, []);
   useEffect(() => {
-    if (historyResponse.current) setAttendanceLogs(attendanceRows(historyResponse.current, onboardedStudents || []));
+    if (historyResponse.current) setAttendanceLogs(historyRows(historyResponse.current, onboardedStudents || []));
   }, [onboardedStudents]);
   useEffect(() => {
     const state = {};
@@ -132,11 +142,14 @@ export default function AttendanceControlTable() {
   };
 
   const handleNotifyAbsentGuardians = async () => {
+    if (scoped && (!level || section || !onboardedStudents.length ||
+      !window.confirm('Notify guardians of all students marked absent today in '+level+'?'))) return;
     setIsNotifyingAbsent(true);
     const dateToday = new Date().toISOString().split('T')[0];
     try {
-      const res = await api.notifyAbsentGuardians({ date: dateToday, class_level: selectedLevel });
-      setNotification(`✅ Dispatched bulk SMS absence notifications to guardians for level '${selectedLevel}' (${res?.notifiedCount || 'all'} notified)!`);
+      const target = scoped ? level : selectedLevel;
+      const res = await api.notifyAbsentGuardians({ date: dateToday, class_level: target });
+      setNotification(`✅ Dispatched bulk SMS absence notifications to guardians for level '${target}' (${res?.dispatchedSmsCount ?? res?.notifiedCount ?? res?.count ?? 'all'} notified)!`);
       setTimeout(() => setNotification(''), 7000);
     } catch (e) {
       setNotification(`Absence notifications failed: ${e.message}`);
@@ -296,7 +309,14 @@ export default function AttendanceControlTable() {
     setUnassignedCardCode('');
     setLastScannedStudent(null);
 
-    let matchedStudent = findStudentByCardUid(studentsList, applications, rawCode);
+    let matchedStudent = findStudentByCardUid(studentsList, scoped ? [] : applications, rawCode);
+    if (scoped && !matchedStudent) {
+      setNotification('Card not found in your assigned class. Check the card or refresh the roster.');
+      setCardInput('');
+      scanLock.current = false;
+      setIsScanning(false);
+      return;
+    }
 
     if (!matchedStudent) {
       try {
@@ -457,10 +477,11 @@ export default function AttendanceControlTable() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button type="button" onClick={() => loadAttendance().catch(() => {})}>Refresh attendance records</button>
 
+          {scoped && section && <small>Bulk SMS covers a whole class. Use individual SMS for {section}.</small>}
           <button
             type="button"
             onClick={handleNotifyAbsentGuardians}
-            disabled={isNotifyingAbsent}
+            disabled={isNotifyingAbsent || (scoped && (!!section || !onboardedStudents.length))}
             style={{
               padding: '8px 14px', borderRadius: 6, border: 'none',
               background: '#ea580c', color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer',
@@ -703,7 +724,7 @@ export default function AttendanceControlTable() {
                 <span>📲</span> Live Attendance & Manual SMS Control Center
               </h2>
               <p className="attendance-subtitle">
-                Students scanned by card are automatically verified and recorded into the historical register. Admin & Staff can manually mark attendance and dispatch instant SMS alerts to parents.
+                Students scanned by card are automatically verified and recorded into the historical register. Staff can manually mark attendance and dispatch instant SMS alerts to parents.
               </p>
             </div>
 
@@ -723,6 +744,7 @@ export default function AttendanceControlTable() {
                 value={selectedLevel}
                 onChange={(e) => setSelectedLevel(e.target.value)}
               >
+                {scoped ? <option value="All">{teacherClass}</option> : <>
                 <option value="All">All Class Levels</option>
                 <option value="Basic 1">Basic 1</option>
                 <option value="Basic 2">Basic 2</option>
@@ -732,7 +754,7 @@ export default function AttendanceControlTable() {
                 <option value="Basic 6">Basic 6</option>
                 <option value="Basic 7">Basic 7</option>
                 <option value="Basic 8">Basic 8</option>
-                <option value="Basic 9">Basic 9</option>
+                <option value="Basic 9">Basic 9</option></>}
               </select>
             </div>
           </div>
@@ -946,6 +968,7 @@ export default function AttendanceControlTable() {
                 onChange={(e) => setLogLevelFilter(e.target.value)}
                 style={{ padding: '9px 12px', borderRadius: 8, border: '1px solid var(--gray-300)', fontSize: 12.5, fontWeight: 700, background: '#fff' }}
               >
+                {scoped ? <option value="All">{teacherClass}</option> : <>
                 <option value="All">All Class Levels</option>
                 <option value="Basic 1">Basic 1</option>
                 <option value="Basic 2">Basic 2</option>
@@ -955,7 +978,7 @@ export default function AttendanceControlTable() {
                 <option value="Basic 6">Basic 6</option>
                 <option value="Basic 7">Basic 7</option>
                 <option value="Basic 8">Basic 8</option>
-                <option value="Basic 9">Basic 9</option>
+                <option value="Basic 9">Basic 9</option></>}
               </select>
 
               {/* Filter by Status */}

@@ -3594,7 +3594,7 @@ export function PortalDataProvider({ children, enabled = false }) {
         paymentDate: (feeRecord.paidAmount || 0) > 0 ? (feeRecord.paymentDate || new Date().toISOString().split('T')[0]) : null,
       }, ...(current.studentFees || [])],
     })),
-    postAcademicBill: async ({ studentId, studentName, classLevel, items, totalAmount, term, academicYear, targetStudents: requestedStudents, verifyCatalogue } = {}) => {
+    postAcademicBill: async ({ studentId, studentName, classLevel, items, totalAmount, term, academicYear, targetStudents: requestedStudents, expectedCatalogueVersion, verifyCatalogue } = {}) => {
       const current = dataRef.current || {};
       const amountToPost = Number(totalAmount) || 0;
       let targetStudents = [];
@@ -3616,7 +3616,7 @@ export function PortalDataProvider({ children, enabled = false }) {
       let persistResult = { posted: 0, skipped: 0, failed: 0, errors: [], postedStudentKeys: [] };
       try {
         persistResult = await api.persistPostedAcademicBills({
-          verifyCatalogue,
+          verifyCatalogue, expectedCatalogueVersion,
           students: targetStudents.map(student => {
             const period = billingPeriod(student, current.semesterRegistrations, current.applications, settings);
             return { ...student, billingAcademicYear: academicYear || period.academicYear, billingTerm: term || period.term };

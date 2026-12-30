@@ -11,7 +11,7 @@ import AcademicSettingsManager from '../components/Academic/AcademicSettingsMana
 import ViewportModal from '../components/Modal/ViewportModal';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  LayoutDashboard, Users, BookOpen, ClipboardList,
+  LayoutDashboard, Users, BookOpen, ClipboardList, Radio,
   MessageSquare, Settings, TrendingUp, Award, Bus, ClipboardCheck, FileCheck,
   FileText, X
 } from 'lucide-react';
@@ -28,7 +28,7 @@ import { AdmissionsRegister } from '../components/Onboarding/Onboarding';
 import AttendanceControlTable from '../components/Attendance/AttendanceControlTable';
 import ScoreSheetEntryForm from '../components/ScoreSheet/ScoreSheetEntryForm';
 import { api, getAuthUser, getUserFullName, setAuthUser, enrichTeacherSession, isClassTeacherAccount } from '../services/api';
-import { usePortalData, resultsForStudent, hasRecordedClassScore, hasRecordedExamScore, MISSING_SCORE, classLabelsMatch } from '../data/PortalStore';
+import { usePortalData, resultsForStudent, hasRecordedClassScore, hasRecordedExamScore, MISSING_SCORE } from '../data/PortalStore';
 
 const TEACHER_GREEN = '#204d2d';
 const TEACHER_LIGHT = '#edf8f0';
@@ -40,6 +40,7 @@ const NAV = [
   { icon: <LayoutDashboard size={15}/>, label: 'Dashboard',    badge: null },
   { icon: <FileCheck size={15}/>,       label: 'Score Sheet [Entry]', badge: 'SIMS' },
   { icon: <Users size={15}/>,           label: 'Students',     badge: null },
+  { icon: <Radio size={15}/>,           label: 'Attendance & SMS Control', badge: null },
   { icon: <FileCheck size={15}/>,       label: 'Exam Registration', badge: null },
   { icon: <ClipboardCheck size={15}/>,  label: 'Admissions',   badge: null },
   { icon: <ClipboardList size={15}/>,   label: 'Assignments',  badge: null  },
@@ -207,7 +208,7 @@ export default function TeacherPortal() {
   }, [classLabel, teacherLabel]);
 
   const allowPayslips = canReadOwnSlip(getAuthUser()?.role);
-  const SUBJECT_RESTRICTED = ['Students', 'Admissions', 'Transport', 'Messages', 'Operations', 'Settings', 'Terminal Report Cards'];
+  const SUBJECT_RESTRICTED = ['Attendance & SMS Control', 'Attendance', 'Students', 'Admissions', 'Transport', 'Messages', 'Operations', 'Settings', 'Terminal Report Cards'];
 
   const eligiblePage = page => !REMOVED_TEACHER_PAGES.has(page)
     && (page !== 'My Payslips' || allowPayslips)
@@ -247,14 +248,9 @@ export default function TeacherPortal() {
   const [gradingOpen, setGradingOpen] = useState(false);
 
 
-  const classStudents = useMemo(() => {
-    if (!classLabel) return onboardedStudents;
-    const filtered = onboardedStudents.filter(s =>
-      classLabelsMatch(s.level || s.classLevel || s.class, classLabel) ||
-      classLabelsMatch(s.subClass || s.subClassLevel || s.classSection, classLabel)
-    );
-    return filtered.length > 0 ? filtered : onboardedStudents;
-  }, [onboardedStudents, classLabel]);
+  const attendanceClass = authUser.main_class || authUser.mainClass || classLabel;
+  const classStudents = useMemo(() => onboardedStudents.filter(student =>
+    studentInAssignedClass(student, attendanceClass)), [onboardedStudents, attendanceClass]);
 
   const setActiveNav = (nav) => {
     setActiveNavState(nav);
@@ -560,9 +556,13 @@ export default function TeacherPortal() {
             </div>
           )}
           {activeNav === 'Messages' && isClassTeacher && <TeacherMessages />}
-          {activeNav === 'Students' && isClassTeacher && (
+          {isClassTeacher && ['Students','Attendance','Attendance & SMS Control'].includes(activeNav) && (
             <div className="animate-fade-up">
-              <AttendanceControlTable />
+              {!attendanceClass ? <p role="alert">Ask Head Admin to assign your class before taking attendance.</p>
+                : !store.lastSyncedAt || store.showingCachedData || store.syncErrors?.studentsRes
+                  ? <p role="status">Waiting for the current class roster. <button onClick={()=>store.refreshBackendData()}>Refresh roster</button></p>
+                  : <AttendanceControlTable key={JSON.stringify([authUser.id,attendanceClass,classStudents.map(s=>s.id)])}
+                      teacherClass={attendanceClass} roster={classStudents} />}
             </div>
           )}
           {activeNav === 'Exam Registration' && <ExamRegistration onRegistered={setScoreSheetTarget} assignedClasses={assignedClasses} students={reportStudents} initialTarget={registrationTarget} />}
@@ -576,7 +576,7 @@ export default function TeacherPortal() {
           )}
 
           {/* ── OTHER VIEWS placeholder ── */}
-          {!['Dashboard', 'Transport', 'Score Sheet [Entry]', 'Students', 'Exam Registration', 'Admissions', 'Assignments', 'Grades', 'My Payslips', 'Messages', 'Contacts', 'Reports', 'Terminal Report Cards', 'Operations', 'Settings'].includes(activeNav) && (
+          {!['Dashboard', 'Transport', 'Score Sheet [Entry]', 'Students', 'Attendance', 'Attendance & SMS Control', 'Exam Registration', 'Admissions', 'Assignments', 'Grades', 'My Payslips', 'Messages', 'Contacts', 'Reports', 'Terminal Report Cards', 'Operations', 'Settings'].includes(activeNav) && (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: 400, gap: 12 }}>
               <div style={{ fontSize: 48 }}>🚧</div>
               <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 20, color: 'var(--gray-700)' }}>{activeNav} — Coming Soon</h2>

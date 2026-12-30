@@ -311,15 +311,15 @@ export const SEARCH_CATALOG = [
   },
   {
     id: 'tea-attendance',
-    title: 'Class Roll Call & Attendance',
+    title: 'Attendance & SMS Control',
     portal: 'teacher',
     portalLabel: 'Teacher Portal',
     portalColor: '#1b4d3e',
-    nav: 'Attendance',
+    nav: 'Attendance & SMS Control',
     category: 'Staff',
     icon: 'CheckSquare',
     description: 'Conduct morning and afternoon class attendance roll calls, mark present/absent/late, and notify parents.',
-    keywords: ['roll call', 'class attendance', 'take attendance', 'mark register', 'present absent', 'student attendance']
+    keywords: ['RFID', 'card scanner', 'guardian SMS', 'roll call', 'class attendance', 'take attendance', 'mark register', 'present absent', 'student attendance']
   },
   {
     id: 'tea-assignments',
