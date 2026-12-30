@@ -12,7 +12,7 @@ const transitions = {
 
 export function reportIdentity(report, scope) {
   const cls = reportClass(report.class_level || scope.class_level);
-  const section = report.sub_class || scope.sub_class || cls.section;
+  const section = report.sub_class ?? (scope.sub_class || cls.section);
   return {
     student_id: String(report.student_id || ''),
     academic_year: scope.academic_year,

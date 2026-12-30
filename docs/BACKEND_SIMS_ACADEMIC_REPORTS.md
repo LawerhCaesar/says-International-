@@ -4,7 +4,7 @@
 
 The backend handoff describes migration `e8c2d3e4f5a6` after `d7b1c2d3e4f5`. Confirm it and the authenticated session, enrolment, report and artifact endpoints on isolated staging. The frontend checkout does not contain those migrations. No production changes or historical backfills were made here.
 
-**Report decisions** are enabled in the frontend build configuration. Set `VITE_TERMINAL_REPORT_DECISIONS=false` and rebuild to disable them. A hosting environment override takes precedence. Approval and issuing a report to families remain separate actions. Verify the deployed API and canonical account roles before issuing real reports.
+**Report decisions** default to disabled in production. Keep `VITE_TERMINAL_REPORT_DECISIONS=false` in production and hosting overrides until isolated acceptance against the backend is complete. Mock browser results alone are insufficient. Approval and issuing a report to families remain separate actions. Verify the deployed API and canonical account roles before issuing real reports.
 
 The Head Admin bell reads pending exam scores from the same records as the approval board. It refreshes on focus, when opened and at the portal’s 30-second interval. Read and cleared alerts are session-local. Opening a score alert navigates to Transcripts & Results without approving it.
 

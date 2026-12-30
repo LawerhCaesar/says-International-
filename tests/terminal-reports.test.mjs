@@ -54,10 +54,10 @@ test('class labels tolerate spacing without crossing class levels or sections',(
  assert.equal(terminalReportScope({...scope,class_level:'Nursery1A'}).class_level,'Nursery 1');
 });
 
-test('the overall grade uses the average of approved subject totals',()=>{
+test('approved totals supply an average but never an unsaved grade',()=>{
  const records=[{...record,total_score:87.5},{...record,subject:'Science',total_score:86}];
  const [report]=terminalReportsFromRecords({records,students,scope});
- assert.deepEqual(report.summary,{subject_count:2,total_score:173.5,highest_score:87.5,lowest_score:86,average_score:86.75,grade:'1',grade_remark:'Highly Proficient'});
+ assert.deepEqual(report.summary,{subject_count:2,total_score:173.5,highest_score:87.5,lowest_score:86,average_score:86.75,grade:null});
 });
 
 test('missing summary values use valid marks including zero and preserve issued grades',async()=>{
@@ -69,9 +69,16 @@ test('missing summary values use valid marks including zero and preserve issued 
  assert.equal(result.highest_score,80);
  assert.equal(result.lowest_score,0);
  assert.equal(result.average_score,40);
- assert.equal(result.grade,'7');
+ assert.equal(result.grade,'N/A');
  const saved=terminalSummary({rows:[{total:82}],summary:{grade:'B',highest_score:95,lowest_score:0}});
  assert.equal(saved.grade,'B');
  assert.equal(saved.highest_score,95);
  assert.equal(saved.lowest_score,0);
+});
+
+test('an unsectioned historical score cannot borrow a current section',async()=>{
+ const {reportIdentity}=await import('../src/lib/reportLifecycle.js');
+ const unsectioned={...record,sub_class:''};
+ assert.equal(terminalReportsFromRecords({records:[unsectioned],students,scope}).length,0);
+ assert.equal(reportIdentity(unsectioned,{...scope,sub_class:'Nursery 1A'}).sub_class,'');
 });

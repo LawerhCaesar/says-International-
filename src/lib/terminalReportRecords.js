@@ -1,5 +1,4 @@
 import { canonicalSchoolClass } from './classLabelMatch.js';
-import { proficiencyGrade, proficiencyRemark } from './schoolGrading.js';
 import { normalizeAssessment } from './assessmentRules.js';
 
 const text = value => String(value || '').trim();
@@ -24,8 +23,6 @@ export function terminalSummary({ rows, summary }) {
   const totals = rows.map(row => number(row.total)).filter(n => n !== null && n >= 0 && n <= 100);
   const sum = totals.reduce((total, score) => total + score, 0);
   const average = number(saved.average_score) ?? (totals.length ? Number((sum / totals.length).toFixed(2)) : null);
-  const hasGrade = value => value != null && !/^(?:N\/A|—)?$/i.test(String(value).trim());
-  const deriveGrade = !hasGrade(saved.grade) && !hasGrade(saved.letter_grade) && average !== null && average >= 0 && average <= 100;
   return {
     ...saved,
     subject_count: saved.subject_count ?? rows.length,
@@ -33,8 +30,7 @@ export function terminalSummary({ rows, summary }) {
     highest_score: number(saved.highest_score) ?? (totals.length ? Math.max(...totals) : null),
     lowest_score: number(saved.lowest_score) ?? (totals.length ? Math.min(...totals) : null),
     average_score: average,
-    grade: deriveGrade ? proficiencyGrade(average) : saved.grade ?? null,
-    ...(deriveGrade ? { grade_remark: proficiencyRemark(average) } : {}),
+    grade: saved.grade ?? null,
   };
 }
 
@@ -50,8 +46,8 @@ export function terminalReportsFromRecords({ records, students, scope, settings 
     const student = students.find(s=>ids(s).some(id=>identity.includes(id)));
     // Only known learners in the teacher's supplied roster may enter the report.
     if (!student) continue;
-    const cls = reportClass(entry.classLevel || student.level || student.classLevel);
-    const rawSection = entry.subClass || cls.section || student.subClass || student.subClassLevel || student.classSection || reportClass(student.level || student.classLevel).section;
+    const cls = reportClass(entry.classLevel);
+    const rawSection = entry.subClass || cls.section;
     const section = canonicalSchoolClass(/^[a-z]$/i.test(rawSection)?`${cls.level}${rawSection}`:rawSection);
     if (key(cls.level) !== key(filter.class_level)) continue;
     if (filter.sub_class && key(section) !== key(filter.sub_class)) continue;
