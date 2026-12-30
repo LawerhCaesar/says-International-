@@ -1,9 +1,10 @@
 import { canonicalSchoolClass } from './classLabelMatch.js';
+import { proficiencyGrade, proficiencyRemark } from './schoolGrading.js';
 import { normalizeAssessment } from './assessmentRules.js';
 
 const text = value => String(value || '').trim();
 const key = value => text(value).toLowerCase().replace(/[^a-z0-9]/g, '');
-const number = value => value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
+const number = value => !['string','number'].includes(typeof value) || !String(value).trim() || !Number.isFinite(Number(value)) ? null : Number(value);
 export function reportClass(value) {
   const label = canonicalSchoolClass(value);
   const match = label.match(/^(.*?\d)\s*([a-z])(?:\s*[-–].*)?$/i);
@@ -16,6 +17,26 @@ export function terminalReportScope(scope) {
 }
 const termKey = value => key(value).replace(/^(1st|2nd|3rd)term$/,(_,n)=>`term${n[0]}`).replace(/^term0*/, 'term');
 const ids = row => [row.id,row.studentId,row.student_id,row.studentUuid,row.student_uuid,row.studentCode,row.student_code,row.student_id_code].filter(Boolean).map(String);
+
+// Fill gaps in report summaries without changing saved grades or reweighting marks.
+export function terminalSummary({ rows, summary }) {
+  const saved = summary || {};
+  const totals = rows.map(row => number(row.total)).filter(n => n !== null && n >= 0 && n <= 100);
+  const sum = totals.reduce((total, score) => total + score, 0);
+  const average = number(saved.average_score) ?? (totals.length ? Number((sum / totals.length).toFixed(2)) : null);
+  const hasGrade = value => value != null && !/^(?:N\/A|—)?$/i.test(String(value).trim());
+  const deriveGrade = !hasGrade(saved.grade) && !hasGrade(saved.letter_grade) && average !== null && average >= 0 && average <= 100;
+  return {
+    ...saved,
+    subject_count: saved.subject_count ?? rows.length,
+    total_score: number(saved.total_score) ?? (totals.length ? Number(sum.toFixed(2)) : null),
+    highest_score: number(saved.highest_score) ?? (totals.length ? Math.max(...totals) : null),
+    lowest_score: number(saved.lowest_score) ?? (totals.length ? Math.min(...totals) : null),
+    average_score: average,
+    grade: deriveGrade ? proficiencyGrade(average) : saved.grade ?? null,
+    ...(deriveGrade ? { grade_remark: proficiencyRemark(average) } : {}),
+  };
+}
 
 export function terminalReportsFromRecords({ records, students, scope, settings = {} }) {
   const filter = terminalReportScope(scope);
@@ -55,9 +76,7 @@ export function terminalReportsFromRecords({ records, students, scope, settings 
   }
   const result = [...reports.values()].sort((a,b)=>a.student_name.localeCompare(b.student_name));
   for (const report of result) {
-    const totals = report.rows.map(r=>r.total).filter(n=>n!==null);
-    const total = totals.reduce((sum,n)=>sum+n,0);
-    report.summary = {subject_count:report.rows.length,total_score:totals.length?Number(total.toFixed(2)):null,average_score:totals.length?Number((total/totals.length).toFixed(2)):null,grade:null};
+    report.summary = terminalSummary(report);
   }
   // Cohort ranks need a server-calculated complete cohort; do not rank this local subset.
   return result;

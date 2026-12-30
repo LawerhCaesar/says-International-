@@ -2679,11 +2679,8 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {[
                       { label: 'Print Individual terminal report', action: () => setAcademicSimsModal('Print Individual terminal report') },
-                      { label: 'Print Individual terminal report by year Group', action: () => setAcademicSimsModal('Print Individual terminal report by year Group') },
                       { label: 'Print Class terminal report', action: () => setAcademicSimsModal('Print Class terminal report') },
-                      { label: 'Print Subject Based Assessments', action: () => setAcademicSimsModal('Print Subject Based Assessments') },
                       { label: 'Preview Subject Based Assessment Per Subject Per Term', action: () => setAcademicSimsModal('Preview Subject Based Assessment Per Subject Per Term') },
-                      { label: 'Print Consolidated Subject Based Assessments', action: () => setAcademicSimsModal('Print Consolidated Subject Based Assessments') },
                       { label: 'Consolidated Subject Based Assessment', action: () => setAcademicSimsModal('Consolidated Subject Based Assessment') }
                     ].map((item) => (
                       <button

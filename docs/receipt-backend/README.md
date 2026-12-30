@@ -1,5 +1,7 @@
 # Student receipts and payroll corrections
 
+For **Accounts → Receive Payments** reference reuse alone, use the [focused handoff](RECEIVE-PAYMENTS.md). The combined patch below includes the same code. Choose one bundle.
+
 ## Release order
 
 The frontend checkout does not contain the running API. Apply these changes in a test checkout of LawerhCaesar/rcis-backend before deploying the portal. The patch was checked for application and Python syntax against the retrieved files. Database and API acceptance remain outstanding.

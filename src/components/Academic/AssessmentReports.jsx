@@ -11,7 +11,7 @@ import { usePortalData } from '../../data/PortalStore';
 import { PrintDocument, printDocument } from '../Finance/AccountingUI';
 import SchoolPrintHeader from '../School/SchoolPrintHeader';
 import { catalogNames } from '../../lib/catalogNames';
-import { loadClassTerminalReports, reportClass } from '../../lib/terminalReportRecords';
+import { loadClassTerminalReports, reportClass, terminalSummary } from '../../lib/terminalReportRecords';
 import './AssessmentReports.css';
 
 const unique = values => [...new Set(values.filter(Boolean))];
@@ -86,10 +86,12 @@ const displayMark = value => value == null || value === '' ? '—' : value;
 
 function TerminalSheet({ item, scope, title }) {
   const rows = item.rows;
-  const summary = item.summary || {};
+  const summary = terminalSummary(item);
   const stats = [
     ['Subjects', rows.length],
     ['Total marks', summary.total_score],
+    ['Highest score', summary.highest_score],
+    ['Lowest score', summary.lowest_score],
     ['Average', summary.average_score],
     ['Overall grade', displayGrade(summary.grade, summary.average_score, summary.letter_grade)],
   ].filter(([, value]) => value != null && value !== '');

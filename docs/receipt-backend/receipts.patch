@@ -181,3 +181,50 @@
              "receipt_status": "voided" if payment.reversal_id else "issued",
              "allocations": allocations[payment.id],
              "description": (getattr(payment, "receipt_description", None)
+--- a/app/services/fee_payment_reversal.py
++++ b/app/services/fee_payment_reversal.py
+@@ -14,15 +14,23 @@
+ from app.services.change_audit import record_change
+
+
++def _receipt_journal(payment, groups):
++    # The caller groups only entries linked to this payment. Older payments
++    # used their external reference. Reject unexpected or mixed groups below.
++    internal = f"FEE-{payment.id.hex.upper()}"
++    return internal if internal in groups else payment.transaction_ref
++
++
+ def receipt_journals_balanced(payment, entries, as_of):
+     """Validate each receipt/reclassification/reversal separately, never mixed totals."""
+     groups = defaultdict(list)
+     for entry in entries:
+         groups[entry.transaction_ref].append(entry)
+-    if not payment.transaction_ref or payment.transaction_ref not in groups:
++    journal = _receipt_journal(payment, groups)
++    if not journal or journal not in groups:
+         return False
+     original_reclass = f"RECLASS-{payment.id.hex.upper()}"
+-    expected = {payment.transaction_ref}
++    expected = {journal}
+     if original_reclass in groups:
+         expected.add(original_reclass)
+     if payment.reversal_id and payment.reversed_at.date() <= as_of:
+@@ -65,7 +73,8 @@
+     for entry in originals:
+         groups[entry.transaction_ref].append(entry)
+     reclass_ref = f"RECLASS-{payment.id.hex.upper()}"
+-    if not payment.transaction_ref or payment.transaction_ref not in groups or set(groups) - {payment.transaction_ref, reclass_ref}:
++    journal = _receipt_journal(payment, groups)
++    if not journal or journal not in groups or set(groups) - {journal, reclass_ref}:
+         raise HTTPException(409, "Original receipt journals require reconciliation before reversal")
+     for entries in groups.values():
+         debit = sum((money(e.amount) for e in entries if e.entry_type == LedgerEntryType.DEBIT), Decimal(0))
+@@ -79,7 +88,7 @@
+         expected, actual = defaultdict(Decimal), defaultdict(Decimal)
+         for allocation in allocations:
+             expected[allocation.account_code] += money(allocation.amount)
+-        for entry in groups.get(reclass_ref, groups[payment.transaction_ref]):
++        for entry in groups.get(reclass_ref, groups[journal]):
+             if entry.entry_type == LedgerEntryType.CREDIT:
+                 actual[entry.account_code] += money(entry.amount)
+         if dict(expected) != dict(actual):

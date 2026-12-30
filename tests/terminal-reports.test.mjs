@@ -53,3 +53,25 @@ test('class labels tolerate spacing without crossing class levels or sections',(
  assert.equal(classLabelMatches('Nursery 1A','Nursery 1B'),false);
  assert.equal(terminalReportScope({...scope,class_level:'Nursery1A'}).class_level,'Nursery 1');
 });
+
+test('the overall grade uses the average of approved subject totals',()=>{
+ const records=[{...record,total_score:87.5},{...record,subject:'Science',total_score:86}];
+ const [report]=terminalReportsFromRecords({records,students,scope});
+ assert.deepEqual(report.summary,{subject_count:2,total_score:173.5,highest_score:87.5,lowest_score:86,average_score:86.75,grade:'1',grade_remark:'Highly Proficient'});
+});
+
+test('missing summary values use valid marks including zero and preserve issued grades',async()=>{
+ const {terminalSummary}=await import('../src/lib/terminalReportRecords.js');
+ const rows=[null,'',' ',undefined,-1,101].map(total=>({total}));
+ const empty=terminalSummary({rows});
+ for(const field of ['highest_score','lowest_score','average_score','grade']) assert.equal(empty[field],null);
+ const result=terminalSummary({rows:[...rows,{total:0},{total:'80'}],summary:{grade:'N/A'}});
+ assert.equal(result.highest_score,80);
+ assert.equal(result.lowest_score,0);
+ assert.equal(result.average_score,40);
+ assert.equal(result.grade,'7');
+ const saved=terminalSummary({rows:[{total:82}],summary:{grade:'B',highest_score:95,lowest_score:0}});
+ assert.equal(saved.grade,'B');
+ assert.equal(saved.highest_score,95);
+ assert.equal(saved.lowest_score,0);
+});

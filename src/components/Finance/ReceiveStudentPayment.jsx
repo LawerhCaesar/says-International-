@@ -1,7 +1,7 @@
 import React, {useEffect,useRef,useState} from 'react';
 import {usePortalData} from '../../data/PortalStore';
 import {api,getAuthUser} from '../../services/api';
-import {identityRetry,listRetryOperations,recoveryPayload} from '../../lib/identityRetry';
+import {duplicateFeeReference,identityRetry,listRetryOperations,recoveryPayload} from '../../lib/identityRetry';
 import { paymentAllocations, allocationNotes } from '../../lib/paymentAllocations';
 import StudentReceiptModal from './StudentReceiptModal';
 import StudentPaymentHistory from './StudentPaymentHistory';
@@ -81,7 +81,9 @@ export default function ReceiveStudentPayment() {
     }catch{/* Keep the original local key and locked inputs. */}
 
    }
-   setError(err.message || 'Payment was not confirmed. Retry the original payment.');
+   setError(duplicateFeeReference(err)
+    ? 'The server still requires unique transaction references. Ask the administrator to deploy the Receive Payments update. Check payment history before trying again.'
+    : err.message || 'Payment was not confirmed. Retry the original payment.');
   }finally{lock.current=false;setBusy(false);}
  };
  return <section className="receive-payment-page">
@@ -98,6 +100,7 @@ export default function ReceiveStudentPayment() {
   {confirmation ? <div role="status" className="receive-payment-confirmed">
    <h2>Payment saved for {confirmation.fee.studentName}</h2>
    {confirmation.receipt ? <><p>Receipt {confirmation.receipt.reference} · Transaction ID {confirmation.receipt.paymentId} · GHS {Number(confirmation.receipt.amount).toFixed(2)}</p><button type="button" className="btn btn-outline-green" onClick={()=>setShowReceipt(true)}>Print Receipt</button></> : <p>The payment is saved, but the server did not return a receipt number. Check the student ledger or contact the backend administrator. Do not submit this payment again.</p>}
+   {confirmation.receipt?.transactionRef && <p>Transaction reference · {confirmation.receipt.transactionRef}</p>}
    {!pending && <button type="button" className="btn btn-green" onClick={()=>{setConfirmation(null);setSearch('');setError('');}}>Receive another payment</button>}
   </div> : <form onSubmit={submit} aria-label="Receive student payment">
    <fieldset disabled={busy || Boolean(pending) || !ready}>
@@ -110,8 +113,9 @@ export default function ReceiveStudentPayment() {
      <label>Amount received (GHS)<input required type="number" min="0.01" step="0.01" max={fee?.balance} value={form.paidAmount} onChange={e=>change('paidAmount',e.target.value)} /></label>
      <label>Payment method<select aria-label="Payment method" value={form.paymentMethod} onChange={e=>change('paymentMethod',e.target.value)}>{['Cash','Mobile Money','Bank Transfer','Cheque'].map(value=><option key={value}>{value}</option>)}</select></label>
      <label>Payment date<input type="date" required value={form.paymentDate} onChange={e=>change('paymentDate',e.target.value)} /></label>
-     <label>Transaction reference<input maxLength={100} placeholder="Optional · may be reused" value={form.transactionRef} onChange={e=>change('transactionRef',e.target.value)} /></label>
+     <label>Transaction reference<input aria-describedby="payment-reference-help" maxLength={100} placeholder="Optional · may be reused" value={form.transactionRef} onChange={e=>change('transactionRef',e.target.value)} /></label>
     </div>
+    <p id="payment-reference-help">Payments can share a reference. Each new payment gets its own transaction ID and receipt number. Use Receive another payment only for a separate payment.</p>
     {!enabled && <p role="status">Payment allocation submission is disabled pending deployed backend verification.</p>}
     {accountError && <p role="alert">{accountError}</p>}
     <h2>Payment accounts</h2>

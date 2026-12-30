@@ -22,13 +22,21 @@ try {
     if(path==='/academic/terminal-reports/preview') json={...report,id:'test',status:'submitted',version:2};
     await route.fulfill({json});
   });
-  await page.goto('http://127.0.0.1:5179/tests/store-harness.html?view=score-admin');
+  await page.goto((process.env.TEST_BASE_URL || 'http://127.0.0.1:5179') + '/tests/store-harness.html?view=score-admin');
   await page.evaluate(()=>{
     localStorage.setItem('says_admin_active_nav','Academics');
     window.mountStore('head_admin',true,'reviewer',{canonical_role:'admin'});
     window.print=()=>{window.printRequested=true;};
   });
-  await page.getByText(/Print Individual terminal report by year Group/i).first().click();
+  const classReport = page.getByText(/Print Class terminal report/i);
+  await classReport.waitFor();
+  for (const title of ['Print Individual terminal report by year Group', 'Print Subject Based Assessments', 'Print Consolidated Subject Based Assessments']) {
+    assert.equal(await page.getByText(title, {exact:false}).count(), 0);
+  }
+  for (const title of ['Print Individual terminal report', 'Preview Subject Based Assessment Per Subject Per Term', 'Consolidated Subject Based Assessment']) {
+    assert.equal(await page.getByText(title, {exact:false}).count(), 1);
+  }
+  await classReport.click();
   await page.getByLabel('Class level',{exact:true}).selectOption({label:report.class_level});
   await page.getByRole('button',{name:'Preview report',exact:true}).click();
   await page.getByRole('button',{name:'Preview full report'}).click();
