@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api, getAuthUser, request } from '../../services/api';
-import { billingClass } from '../../lib/billingSetup';
+import { billingClass, schoolGrant, allBillingClasses } from '../../lib/billingSetup';
 
 export default function BillingAllocation({ userId, onSaved }) {
   const [options, setOptions] = useState([]);
@@ -26,7 +26,7 @@ export default function BillingAllocation({ userId, onSaved }) {
     setNotice('');
     Promise.all([read(), api.getBillingCatalog()]).then(([value, rows]) => {
       if (!active) return;
-      setOptions(rows.flatMap(row => [row.name, ...row.sections]));
+      setOptions([allBillingClasses, ...rows.flatMap(row => [row.name, ...row.sections])]);
       setSaved(value);
       setChoice(value);
     }).catch(error => { if (active) setNotice(error.message); })
@@ -40,10 +40,11 @@ export default function BillingAllocation({ userId, onSaved }) {
     setNotice('');
     try {
       if (await read() !== saved) throw new Error('The assignment changed. Reload before saving.');
+      const grant = choice === allBillingClasses ? schoolGrant : choice;
       const {status, data} = await request(path, {
-        method:'PUT', body:JSON.stringify({main_class:choice}), includeResponseMetadata:true
+        method:'PUT', body:JSON.stringify({main_class:grant}), includeResponseMetadata:true
       });
-      if (status !== 200 || data.user?.main_class !== choice || await read() !== choice)
+      if (status !== 200 || data.user?.main_class !== grant || await read() !== choice)
         throw new Error('Billing assignment could not be confirmed. Reload before retrying.');
       setSaved(choice);
       await onSaved(choice);

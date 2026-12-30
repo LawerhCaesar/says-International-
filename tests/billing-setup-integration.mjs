@@ -88,7 +88,7 @@ try {
   await page.getByTitle('Edit Role & Details').first().click();
   const choice=page.getByLabel('Assigned Billing Class');
   await choice.selectOption('Basic 1A');
-  assert.equal(await choice.locator('option').count(),4);
+  assert.equal(await choice.locator('option').count(),5);
   await button('Save billing class').click();
   await page.getByText('Confirmed billing class · Basic 1A').waitFor();
   assert.deepEqual(writes,[{main_class:'Basic 1A'}]);
@@ -107,6 +107,16 @@ try {
   assert.ok(await bulk.isDisabled());
   assert.equal(await button('Basic 1B').count(),0);
   assert.equal(await button('Save billing class').count(),0);
+  await open(head,'User Access Control (UAC)');
+  await page.getByTitle('Edit Role & Details').first().click();
+  await choice.selectOption('All classes (Creche through Basic 9)');
+  await button('Save billing class').click();
+  await page.getByText(/Confirmed billing class · All classes/).waitFor();
+  assert.equal(sub.main_class,'@billing:creche-basic9:v1');
+  await open(sub);
+  await page.getByText(/Assigned billing class · All classes/).waitFor();
+  await button('Basic 1B').click();
+  await button('Basic 1A').click();
   ready=true;
   await button('Refresh billing setup').click();
   const verified=page.getByText('Saved compulsory rates verified.');

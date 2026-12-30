@@ -1,6 +1,6 @@
 import {useBillReadiness} from './useBillReadiness';
 import {duplicate,unassigned,preparedInvoice,schoolDueDate} from '../../lib/billingChecks';
-import {learnerBillingClass, coversClass, postingProblem, savedRateSource} from '../../lib/billingSetup';
+import {allBillingClasses, learnerBillingClass, coversClass, postingProblem, savedRateSource} from '../../lib/billingSetup';
 import FeeTemplateSync, {useBillingSetup} from './FeeTemplateSync';
 import { savedBillItems } from '../../lib/savedBillItems';
 import { csvExport } from '../../lib/accountingRules';
@@ -297,6 +297,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
   const selectedClassKey = selectedSubLevel;
   const baseClassKey = selectedClassKey.replace(/(\d)[a-z]$/i,'$1');
   const activeSubLevelDisplay = selectedClassKey;
+  const schoolWide = assignment === allBillingClasses;
   const assignedCategory = categories.find(cat=>cat.subLevels.some(sub=>sub.id===assignment));
 
   const allowedClasses = (setup.catalog || []).filter(row=>!delegated || coversClass(assignment,row.name));
@@ -306,7 +307,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     if (setup.busy) return;
     if (!assignedCategory) {
       lastAssignment.current = '';
-      if (!delegated && categories.length && !activeSubLevels.some(sub=>sub.id===selectedSubLevel)) {
+      if ((!delegated || schoolWide) && categories.length && !activeSubLevels.some(sub=>sub.id===selectedSubLevel)) {
         setSelectedGradeCategory(activeCategoryObj.id);
         setSelectedSubLevel(activeSubLevels[0].id);
       }
@@ -1139,7 +1140,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     }
   };
 
-  if (delegated && (!assignment || !assignedCategory || allocationIssue)) return <section className="billing-setup">
+  if (delegated && (!assignment || (schoolWide ? !categories.length : !assignedCategory) || allocationIssue)) return <section className="billing-setup">
     <p role="alert">{setup.busy ? 'Checking billing permissions…' : setup.error || (assignment ? 'Check the active billing class with the Head Admin.' : unassigned)}</p>
     <button type="button" disabled={setup.busy} onClick={setup.reload}>Refresh billing setup</button>
   </section>;
