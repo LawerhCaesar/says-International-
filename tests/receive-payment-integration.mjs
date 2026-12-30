@@ -62,6 +62,9 @@ try {
  await page.evaluate(()=>document.body.classList.add('print-student-receipt'));
  await page.emulateMedia({media:'print'});
  assert.equal(await page.locator('.school-print-header').evaluate(el=>getComputedStyle(el).visibility),'visible');
+ const balance=receipt.locator('dt:has-text("Remaining balance") + dd');
+ assert.equal(await balance.innerText(),'GHS 75.00');
+ assert.ok(await balance.isVisible());
  await page.locator('.student-receipt-paper').screenshot({path:'/private/tmp/student-receipt-letterhead.png'});
  await page.emulateMedia({media:'screen'});
  await page.evaluate(()=>document.body.classList.remove('print-student-receipt'));
@@ -81,6 +84,7 @@ try {
  await fillPayment();
  await form.getByRole('button',{name:'Receive Payment & Print Receipt'}).click();
  await receipt.getByText('RCPT-SAVED-002',{exact:true}).waitFor();
+ assert.equal(await balance.innerText(),'GHS 50.00');
  await receipt.getByText('payment-2',{exact:true}).waitFor();
  await receipt.getByText('MOMO-123',{exact:true}).waitFor();
  assert.equal(calls.length,before+1);

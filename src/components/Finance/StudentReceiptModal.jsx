@@ -22,6 +22,8 @@ export default function StudentReceiptModal({fee,onClose,confirmedReceipt}) {
   return()=>{active=false;document.body.classList.remove('print-student-receipt');};
  },[fee.studentId,confirmedReceipt]);
  const receipt=receipts.find(row=>row.id===selected);
+ const balance=receipt?.remainingBalance;
+ const hasBalance=balance!=null && String(balance).trim()!=='' && Number.isFinite(Number(balance));
  const print=()=>{
   if(!receipt)return;
   document.body.classList.add('print-student-receipt');
@@ -44,7 +46,10 @@ export default function StudentReceiptModal({fee,onClose,confirmedReceipt}) {
     {receipt.receiptVersion > 0 && <strong>Corrected copy · Revision {receipt.receiptVersion}</strong>}
     <dl><dt>Receipt number</dt><dd>{receipt.reference}</dd>
     {receipt.paymentId && <><dt>Transaction ID</dt><dd>{receipt.paymentId}</dd></>}
-    {receipt.transactionRef && <><dt>Transaction reference</dt><dd>{receipt.transactionRef}</dd></>}<dt>Student</dt><dd>{fee.studentName}</dd><dt>Student ID</dt><dd>{fee.studentId}</dd><dt>Payment date</dt><dd>{receipt.date || 'Not provided'}</dd>{receipt.paymentMethod && <><dt>Payment method</dt><dd>{receipt.paymentMethod}</dd></>}<dt>Description</dt><dd>{receipt.description}</dd><dt>Amount received</dt><dd><strong>GHS {Number(receipt.credit || receipt.amount).toLocaleString('en-GH',{minimumFractionDigits:2,maximumFractionDigits:2})}</strong></dd></dl>
+    {receipt.transactionRef && <><dt>Transaction reference</dt><dd>{receipt.transactionRef}</dd></>}<dt>Student</dt><dd>{fee.studentName}</dd><dt>Student ID</dt><dd>{fee.studentId}</dd><dt>Payment date</dt><dd>{receipt.date || 'Not provided'}</dd>{receipt.paymentMethod && <><dt>Payment method</dt><dd>{receipt.paymentMethod}</dd></>}<dt>Description</dt><dd>{receipt.description}</dd><dt>Amount received</dt><dd><strong>GHS {Number(receipt.credit || receipt.amount).toLocaleString('en-GH',{minimumFractionDigits:2,maximumFractionDigits:2})}</strong></dd>
+    <dt><strong>Remaining balance</strong></dt>
+    <dd><strong>{hasBalance ? 'GHS '+Number(balance).toLocaleString('en-GH',{minimumFractionDigits:2,maximumFractionDigits:2}) : 'Unavailable'}</strong></dd>
+    </dl>
     {receiptAllocations(receipt).length > 0 && <table style={{width:'100%',borderCollapse:'collapse',margin:'16px 0'}}><thead><tr><th style={{textAlign:'left'}}>Account</th><th style={{textAlign:'right'}}>Amount (GHS)</th></tr></thead><tbody>{receiptAllocations(receipt).map((line,index)=><tr key={index}><td>{line.accountName}{line.accountCode ? ` (${line.accountCode})` : ''}</td><td style={{textAlign:'right'}}>{Number(line.amount).toFixed(2)}</td></tr>)}</tbody></table>}
     <p>Copy of the payment confirmed by the school database.</p>
    </article>}

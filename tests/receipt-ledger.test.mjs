@@ -58,3 +58,16 @@ test('only a confirmed duplicate rejection releases a legacy fee lock after reco
     assert.equal((await issue()).rejected(missing),first === rejection);
   }
 });
+
+test('receipt balances stay with the original invoice and payment, including full settlement',()=>{
+ const {entries}=mapStudentLedgerFromApi({ledger_entries:[
+  {invoice_id:'a',debit:100.15,credit:0},
+  {invoice_id:'b',debit:300,credit:0},
+  {invoice_id:'a',type:'PAYMENT',debit:0,credit:30.10,balance:370.05},
+  {invoice_id:'a',type:'PAYMENT',debit:0,credit:70.05,balance:300},
+  {type:'PAYMENT',credit:25},
+ ]});
+ assert.equal(entries[2].remainingBalance,70.05);
+ assert.equal(entries[3].remainingBalance,0);
+ assert.equal(entries[4].remainingBalance,undefined);
+});

@@ -18,7 +18,7 @@ try {
   if(path.endsWith('/finance/fees')) data=[{id:'invoice-1',student_id:'student-1',student_name:'History Student',billed_amount:100,paid_amount:100,balance:0}];
   if(path.endsWith('/finance/students/student-1/ledger')) {
    reads++;
-   data={entries:[{id:'payment-1',payment_id:'payment-1',payer_name:'Test payer',receipt_number:'RCPT-HISTORY',transaction_ref:ref,receipt_version:version,receipt_status:'issued',type:'PAYMENT',credit:100,reference:'RCPT-HISTORY',date:'2026-10-19',notes:'Tuition payment'},{id:'waiver-1',type:'WAIVER',credit:20,reference:'WAIVER-1'}]};
+   data={entries:[{id:'payment-1',balance:0,payment_id:'payment-1',payer_name:'Test payer',receipt_number:'RCPT-HISTORY',transaction_ref:ref,receipt_version:version,receipt_status:'issued',type:'PAYMENT',credit:100,reference:'RCPT-HISTORY',date:'2026-10-19',notes:'Tuition payment'},{id:'waiver-1',type:'WAIVER',credit:20,reference:'WAIVER-1'}]};
    if(fail){status=500;data={detail:'Ledger temporarily unavailable'};}
   }
   await route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
@@ -32,6 +32,7 @@ try {
  await page.getByRole('button',{name:'Print receipt',exact:true}).click();
  const receipt=page.getByRole('dialog',{name:'Print student receipt'});
  await receipt.getByText('RCPT-HISTORY',{exact:true}).waitFor();
+ await receipt.getByText('GHS 0.00',{exact:true}).waitFor();
  await receipt.getByRole('button',{name:'Close',exact:true}).click();
  await page.reload();
  await page.getByRole('button',{name:'Payment History',exact:true}).click();

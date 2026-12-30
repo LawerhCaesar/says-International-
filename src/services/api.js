@@ -422,7 +422,26 @@ export function canCorrectReceipt(row, role) {
     Boolean(row.paymentId && row.receiptNumber) && Number.isSafeInteger(row.receiptVersion) && row.receiptVersion >= 0;
 }
 
+// Ledger rows are chronological. The server's running balance spans all invoices.
+function receiptBalances() {
+  const balances = new Map();
+  return entry => {
+    const invoice = entry.invoice_id || entry.fee_id;
+    if (!invoice) return entry.balance ?? entry.running_balance;
+    const debit = Number(entry.debit);
+    const credit = Number(entry.credit);
+    if (!Number.isFinite(debit) || !Number.isFinite(credit) || (!balances.has(invoice) && debit <= 0)) {
+      balances.set(invoice,NaN);
+    } else {
+      balances.set(invoice,(balances.get(invoice) ?? 0) + Math.round(debit*100) - Math.round(credit*100));
+    }
+    const cents = balances.get(invoice);
+    return entry.invoice_balance ?? entry.remaining_balance ?? (Number.isFinite(cents) ? cents / 100 : undefined);
+  };
+}
+
 export function mapStudentLedgerFromApi(raw = {}) {
+  const balanceAfter = receiptBalances();
   const source = Array.isArray(raw) ? { ledger_entries: raw } : (raw || {});
   const entries = Array.isArray(source.ledger_entries)
     ? source.ledger_entries
@@ -457,6 +476,7 @@ export function mapStudentLedgerFromApi(raw = {}) {
         debit: explicitDebit || (isDebit ? amount : 0),
         credit: explicitCredit || (isCredit && !isDebit ? amount : 0),
         amount,
+        remainingBalance: balanceAfter(entry),
         balance: Number(entry.balance ?? entry.running_balance ?? 0) || 0,
       };
     }),
