@@ -11,6 +11,22 @@ export function coversClass(allocation, className) {
   return !!allowed && (allowed === target || target.replace(/(\d)[a-z]$/, '$1') === allowed);
 }
 
+export function learnerBillingClass(student) {
+  const level = student.level || student.classLevel || student.class_level || '';
+  const section = student.classSection || student.class_section || student.subClass || student.sub_class || student.section || student.stream;
+  return /^[a-z]$/i.test(section || '') ? level.replace(/(\d)\s*[a-z]$/i,'$1')+section : section || level;
+}
+
+export function savedRateSource(snapshot, classKey) {
+  if (!snapshot?.version) return;
+  const level = classKey.replace(/(\d)\s*[a-d]$/i, '$1');
+  try {
+    return billCatalogueClass(snapshot, {level, classSection:classKey}, classKey);
+  } catch {
+    return undefined;
+  }
+}
+
 export function rateProblem(rates) {
   if (!rates?.baseBill?.length) return 'Add compulsory fees.';
   const ids = new Set();
@@ -59,9 +75,7 @@ export function postingProblem(snapshot, targets, periodFor, requested, rates, i
     const period = periodFor(student);
     if (period.academicYear!==snapshot.academicYear || period.term!==snapshot.academicTerm)
       return 'Check the learner’s billing period (' + period.academicYear + ' ' + period.term + ') before posting.';
-    const level = student.level || student.classLevel || '';
-    const section = student.classSection || student.class_section || student.subClass || student.section || student.stream;
-    const actual = /^[a-z]$/i.test(section || '') ? level.replace(/(\d)[a-z]$/i,'$1')+section : section || level;
+    const actual = learnerBillingClass(student);
     if (allocation!==undefined && !coversClass(allocation, actual)) return 'Learner outside your billing class. Check the allocation.';
     try {
       const key = billCatalogueClass(snapshot,student,requested);

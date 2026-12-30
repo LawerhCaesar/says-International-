@@ -9,17 +9,19 @@ const settings={academicYear:'2026/2027',academicTerm:'Term 1'};
 const sub={id:randomUUID(),role:'sub_admin',full_name:'Accounts test',is_active:true};
 const learner={id:randomUUID(),full_name:'Test learner',student_id_code:'TEST-1',class_level:'Basic 1',class_section:'Basic 1A',status:'Active'};
 let snapshot={...settings,version:0,feeSchedule:{},stationerySchedule:[]};
-const errors=[],calls=[];
+const errors=[],calls=[],invoices=[];
+let additional=[];
+const fees=[],alerts=[];
 let retainAllocation=false;
 page.setDefaultTimeout(12000);
-page.on('pageerror',e=>errors.push(e.message));
-page.on('dialog',d=>d.accept());
+page.on('pageerror',e=>errors.push(e.stack));
+page.on('dialog',d=>{alerts.push(d.message());return d.accept();});
 await page.route('**/api/**',async route=>{
   const req=route.request(),url=new URL(req.url()),path=url.pathname.split('/api/v1').pop();
   const write=req.method()==='PUT';
   let json=[];
   if(path==='/academic/settings')json=settings;
-  if(path==='/students')json=[learner];
+  if(path==='/students')json=[learner,...additional];
   if(path==='/academic/catalog/classes')json=['Basic 1'];
   if(path==='/academic/catalog/subclasses')json=['Basic 1A','Basic 1B'];
   if(path==='/users')json=[sub];
@@ -37,7 +39,13 @@ await page.route('**/api/**',async route=>{
     }
     json=snapshot;
   }
-  if(path.includes('/bills/') && req.method()==='POST')errors.push('unexpected invoice');
+  if(path==='/finance/fees')json=fees;
+  if(path==='/finance/bills/student' && req.method()==='POST'){
+    const bill=req.postDataJSON();
+    invoices.push(bill);
+    json={bill_id:randomUUID(),total_billed:bill.total_payable};
+    fees.push({...bill,id:json.bill_id,billed_amount:bill.total_payable,paid_amount:0,balance:bill.total_payable});
+  }
   await route.fulfill({json});
 });
 const button=name=>page.getByRole('button',{name,exact:true});
@@ -47,7 +55,7 @@ async function open(role,id){
     localStorage.setItem('says_admin_active_nav','Official Fee Schedule');
     window.mountStore(role,true,id);
   },{role,id});
-  await button(/Basic School/).first().click();
+  if(role==='head_admin') await button(/Basic School/).first().click();
   await page.waitForFunction(()=>window.testStore?.lastSyncedAt);
 }
 try{
@@ -88,8 +96,50 @@ try{
   await button('Refresh billing setup').click();
   await page.getByText(/Saved compulsory rates verified/).waitFor();
   assert.ok(await bulk.isEnabled());
+  // The browser has stale default Creche rates. A verified catalogue should
+  // supply both the displayed accounts and compulsory prices without a PUT.
+  learner.class_level='Creche';
+  learner.class_section='Creche';
+  snapshot.feeSchedule.Creche={baseBill:[{id:'T',details:'Tuition',amount:321,account_code:'INC1'}],optionalBills:[]};
+  const writes=calls.filter(m=>m==='PUT').length;
+  await open('head_admin',randomUUID());
+  await button(/Nursery \/ Creche/).first().click();
+  await page.getByText(/Saved compulsory rates verified/).waitFor();
+  assert.ok(await bulk.isEnabled());
+  await button('Open Rates & Schedule').click();
+  assert.equal(await codes.first().inputValue(),'INC1');
+  await codes.first().fill('EDIT');
+  assert.ok(await bulk.isDisabled());
+  snapshot.feeSchedule.Creche.baseBill[0].account_code='INC2';
+  snapshot.version++;
+  await button('Refresh billing setup').click();
+  await page.locator('#billing-rates').getByText(/Database version 2/).waitFor();
+  assert.equal(await codes.first().inputValue(),'EDIT');
+  assert.ok(await bulk.isDisabled());
+  await button('Load saved rates').click();
+  await page.getByText(/Saved compulsory rates verified/).waitFor();
+  assert.equal(await codes.first().inputValue(),'INC2');
+  assert.ok(await bulk.isEnabled());
+  assert.equal(calls.filter(m=>m==='PUT').length,writes);
+  assert.deepEqual(invoices,[]);
+  sub.main_class='Kindergarten 1B';
+  learner.class_level='Kindergarten 1';
+  learner.class_section='Kindergarten 1B';
+  additional=['B','A'].map(section=>({...learner,id:randomUUID(),full_name:'Learner '+section,
+    student_id_code:'TEST-'+section,class_section:'Kindergarten 1'+section}));
+  snapshot.feeSchedule[sub.main_class]=snapshot.feeSchedule.Creche;
+  await open('sub_admin',sub.id);
+  await page.getByText(/Saved compulsory rates verified/).waitFor();
+  assert.ok(await button(/Nursery \/ Creche/).first().isDisabled());
+  await bulk.click();
+  await button('Done / Dismiss').click();
+  const notice=page.waitForEvent('dialog');
+  await bulk.click();
+  assert.match((await notice).message(),/2 already billed/);
+  assert.deepEqual(invoices.map(b=>b.student_id).sort(),[learner.id,additional[0].id].sort());
+  assert.ok(invoices.every(b=>b.total_payable===321 && b.items_breakdown[0].catalog_item_id==='T'));
   assert.deepEqual(errors,[]);
   console.log('PASS billing setup, PUT/readback, allocation, posting gates and refresh');
 } catch(e){
-  console.error(errors,(await page.locator('body').innerText()).slice(780,1640));throw e;
+  console.error(alerts,errors,(await page.locator('body').innerText()).slice(780,1640));throw e;
 } finally {await browser.close();}

@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {api, getAuthUser, request} from '../../services/api';
-import {billingClass, saveVerifiedRates} from '../../lib/billingSetup';
+import {billingClass, saveVerifiedRates, savedRateSource, rateProblem} from '../../lib/billingSetup';
 
 export function useBillingSetup(academicYear, academicTerm, delegated) {
   const key = JSON.stringify([getAuthUser()?.id,academicYear,academicTerm,delegated]);
@@ -8,7 +8,7 @@ export function useBillingSetup(academicYear, academicTerm, delegated) {
   const active = useRef(0);
   const run = async (operation, message) => {
     const token = ++active.current;
-    setState({key,busy:true});
+    setState(prev=>({key,busy:true,snapshot:prev.key===key ? prev.snapshot : undefined}));
     try {
       const [snapshot,profile] = await Promise.all([operation(), delegated ? request('/users/me',{cache:'no-store'}) : null]);
       if (token!==active.current) return;
@@ -33,7 +33,7 @@ export function useBillingSetup(academicYear, academicTerm, delegated) {
     ()=>saveVerifiedRates(api,current.snapshot,classKey,rates),'Saved and verified in the database · '+classKey)};
 }
 
-export default function FeeTemplateSync({setup, blocked, classKey, rates, onLoaded}) {
+export default function FeeTemplateSync({setup, blocked, classKey, rates, source, dirty, onLoaded}) {
   const {snapshot,busy,error,message} = setup;
   const [notice,setNotice] = useState('');
   const lock = useRef(false);
@@ -46,20 +46,19 @@ export default function FeeTemplateSync({setup, blocked, classKey, rates, onLoad
     try {
       const result = await (save ? setup.save(classKey,rates) : setup.reload());
       if (!result) return;
-      const parent = classKey.replace(/(\d)\s*[a-d]$/i,'$1');
-      const source = result.feeSchedule[classKey] ? classKey : parent;
-      const config = result.feeSchedule[source];
-      if (!config) return setNotice('No saved rates for '+classKey+'. Check the fee amounts and income accounts, then save.');
-      if (!save && !window.confirm('Replace the local rates for '+classKey+' with database version '+result.version+'?')) return;
-      onLoaded(config);
-      if (!save) setNotice('Saved rates loaded from '+source+'.');
+      const loadedKey = savedRateSource(result,classKey);
+      if (!loadedKey) return setNotice('No saved rates for '+classKey+'. Check the fee amounts and income accounts, then save.');
+      if (!save && dirty && !window.confirm('Replace the local rates for '+classKey+' with database version '+result.version+'?')) return;
+      onLoaded();
     } finally {lock.current=false;}
   };
   return <section id="billing-rates" className="billing-setup no-print">
     <h3>Rates &amp; Schedule · {classKey}</h3>
     <p role="status">{busy ? 'Checking the database…' : error || [message,notice].filter(Boolean).join(' ')}</p>
     {snapshot && <p>{snapshot.academicYear} · {snapshot.academicTerm} · Database version {snapshot.version}
-      {!snapshot.feeSchedule[classKey] && ' · No saved schedule for this class'}</p>}
+      {source ? ' · Saved rates from '+source : ' · No saved schedule for this class'}</p>}
+    {dirty && <p>Unsaved changes for {classKey}. Save the rates or load saved rates to discard your edits.</p>}
+    {!busy && source && rateProblem(rates) && <p role="alert">{rateProblem(rates)}</p>}
     <button type="button" disabled={busy} onClick={()=>run(false)}>Load saved rates</button>
     <button type="button" disabled={busy || blocked || !snapshot} onClick={()=>run(true)}>Save class rates to database</button>
   </section>;

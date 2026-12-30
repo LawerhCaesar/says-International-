@@ -1,5 +1,5 @@
 import BillingAllocation from './BillingAllocation';
-import {coversClass, postingProblem} from '../../lib/billingSetup';
+import {learnerBillingClass, coversClass, postingProblem, savedRateSource} from '../../lib/billingSetup';
 import FeeTemplateSync, {useBillingSetup} from './FeeTemplateSync';
 import { savedBillItems } from '../../lib/savedBillItems';
 import { csvExport } from '../../lib/accountingRules';
@@ -114,7 +114,7 @@ function extractStreamLetter(value) {
 
 function canonicalClassBase(value) {
   const formatted = formatClassToBasic(value || '');
-  let compact = compactClassToken(formatted).replace(/[ab]$/i, '');
+  let compact = compactClassToken(formatted).replace(/(\d)[a-d]$/i, '$1');
   compact = compact.replace(/^kindergarten/, 'kg');
   return CLASS_ALIAS[compact] || compact;
 }
@@ -672,17 +672,21 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
   const resolvedAdminRole = adminRole || (typeof window !== 'undefined' ? localStorage.getItem('says_admin_role') : '') || '';
   const canCancelPostedBill = ['head_admin', 'super_admin'].includes(String(getAuthUser()?.role || resolvedAdminRole).toLowerCase());
 
-  const [feeSchedule, setSharedFeeSchedule] = useState(() => loadFeeSchedule());
+  const [legacyRates] = useState(loadFeeSchedule);
+  const [drafts, setDrafts] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('billing_rate_drafts_v1')) || {}; }
+    catch { return {}; }
+  });
   const [studentBillDrafts,setStudentBillDrafts] = useState({});
   const [editingSavedBills, setEditingSavedBills] = useState(false);
 
   useEffect(() => {
     try {
-      localStorage.setItem('official_fee_schedule', JSON.stringify(feeSchedule));
+      localStorage.setItem('billing_rate_drafts_v1', JSON.stringify(drafts));
     } catch (e) {
       console.error('Failed to save fee schedule to localStorage:', e);
     }
-  }, [feeSchedule]);
+  }, [drafts]);
   const [stationerySchedule, setStationerySchedule] = useState(() => {
     try {
       const saved = localStorage.getItem('master_stationery_schedule');
@@ -780,30 +784,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
   const baseClassKey = (selectedClassKey || '').replace(/\s*[AB]$/i, '');
   const activeSubLevelDisplay = selectedClassKey;
 
-  const sharedClassData = feeSchedule[selectedClassKey] 
-    || feeSchedule[baseClassKey] 
-    || feeSchedule[`${baseClassKey}A`] 
-    || feeSchedule[baseClassKey.replace(/Basic\s*/i, 'Grade ')]
-    || INITIAL_FEE_SCHEDULE[selectedClassKey]
-    || INITIAL_FEE_SCHEDULE[baseClassKey]
-    || feeSchedule['Creche'] 
-    || { baseBill: [], optionalBills: [] };
-
-  const studentDraftKey = activeBillingView === 'single_student' && preparingStudentBill
-    ? `${preparingStudentBill.id || preparingStudentBill.studentId}:${selectedClassKey}:${periodLabel(preparingStudentBill)}` : '';
-  const activeClassData = studentDraftKey ? studentBillDrafts[studentDraftKey] || sharedClassData : sharedClassData;
-  const setFeeSchedule = update => {
-    if (!studentDraftKey) { setSharedFeeSchedule(update); return; }
-    setStudentBillDrafts(current => {
-      const draft = current[studentDraftKey] || structuredClone(sharedClassData);
-      const scoped = { ...feeSchedule, [selectedClassKey]: draft };
-      const updated = typeof update === 'function' ? update(scoped) : update;
-      return { ...current, [studentDraftKey]: updated[selectedClassKey] };
-    });
-  };
-
-
-  const liveClassStudents = useMemo(() => {
+  const roster = useMemo(() => {
     const fromRoster = (onboardedStudents || []).map((s) => ({ ...s, _source: 'roster' }));
     const fromFees = (studentFees || []).map((f) => ({
       id: f.studentId || f.id,
@@ -837,6 +818,40 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     return Array.from(map.values()).filter(student => student._source === 'roster' &&
       !/inactive|withdraw|suspend|cancel|archived/i.test(student.status || ''));
   }, [onboardedStudents, studentFees]);
+
+  const delegated = getAuthUser()?.role === 'sub_admin' || adminRole === 'sub_admin';
+  const [allocationOpen,setAllocationOpen] = useState(false);
+  const [posting,setPosting] = useState(false);
+  const postingLock = React.useRef(false);
+  const [chosenPeriod,setChosenPeriod] = useState('');
+  const periods = [periodForStudent(), ...roster.map(periodForStudent)];
+  const availablePeriods = [...new Map(periods.filter(p=>p.academicYear).map(p=>[billingPeriodLabel(p),p])).values()];
+  const period = availablePeriods.find(p=>billingPeriodLabel(p)===chosenPeriod) || periodForStudent();
+  const setup = useBillingSetup(period.academicYear,period.term,delegated);
+
+  const liveClassStudents = useMemo(() => delegated
+    ? roster.filter(student => coversClass(setup.allocation, learnerBillingClass(student)))
+    : roster, [roster, delegated, setup.allocation]);
+
+  // A delegated session starts on its verified class, including sections
+  // that have no preset button (for example Kindergarten 1B).
+  const assignment = delegated ? setup.allocation : undefined;
+  const assignedCategory = GRADE_LEVEL_CATEGORIES.find(category =>
+    assignment && category.subLevels.some(sub => canonicalClassBase(sub.id) === canonicalClassBase(assignment)));
+  const assignedLevels = assignedCategory?.subLevels.filter(sub => coversClass(assignment, sub.id)) || [];
+  const needsSection = assignedCategory && !assignedLevels.length;
+  const lastAssignment = React.useRef('');
+  useEffect(() => {
+    if (setup.busy) return;
+    if (!assignedCategory) { lastAssignment.current = ''; return; }
+    if (lastAssignment.current === assignment) return;
+    lastAssignment.current = assignment;
+    const first = assignedLevels.find(sub => liveClassStudents.some(student => studentMatchesSelectedClass(student, sub.id)));
+    setSelectedGradeCategory(assignedCategory.id);
+    setSelectedSubLevel(first?.id || assignedLevels[0]?.id || assignment);
+    setPreparingStudentBill(null);
+    setIsPostingModalOpen(false);
+  }, [assignment, assignedCategory, setup.busy, liveClassStudents]);
 
   // Live roster for the selected class — same set used for print, bulk post, and the billing table.
   const studentsForSelectedClass = useMemo(() => {
@@ -920,15 +935,54 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     setTimeout(() => setSuccessMsg(''), 3000);
   };
 
-  const delegated = getAuthUser()?.role === 'sub_admin' || adminRole === 'sub_admin';
-  const [allocationOpen,setAllocationOpen] = useState(false);
-  const [posting,setPosting] = useState(false);
-  const postingLock = React.useRef(false);
-  const [chosenPeriod,setChosenPeriod] = useState('');
-  const periods = [periodForStudent(), ...liveClassStudents.map(periodForStudent)];
-  const availablePeriods = [...new Map(periods.filter(p=>p.academicYear).map(p=>[billingPeriodLabel(p),p])).values()];
-  const period = availablePeriods.find(p=>billingPeriodLabel(p)===chosenPeriod) || periodForStudent();
-  const setup = useBillingSetup(period.academicYear,period.term,delegated);
+  // The database version and the rates used to display and post a bill must come
+  // from the same response. Only explicit edits override that response.
+  const scope = JSON.stringify([getAuthUser()?.id, period.academicYear, period.term]);
+  const savedRates = setup.snapshot?.feeSchedule || {};
+  const source = savedRateSource(setup.snapshot, selectedClassKey);
+  const draft = drafts[scope]?.[selectedClassKey];
+  const defaults = { ...legacyRates, ...savedRates };
+  if (source) defaults[selectedClassKey] = savedRates[source];
+  const feeSchedule = { ...defaults, ...drafts[scope] };
+  const setSharedFeeSchedule = update => setDrafts(current => {
+    const changes = { ...current[scope] };
+    const before = { ...defaults, ...changes };
+    const after = update(before);
+    for (const key of Object.keys(after)) {
+      if (after[key] !== before[key]) changes[key] = after[key];
+    }
+    return { ...current, [scope]: changes };
+  });
+  const clearLoadedDraft = () => setDrafts(current => {
+    if (!draft || current[scope]?.[selectedClassKey] !== draft) return current;
+    const changes = { ...current[scope] };
+    delete changes[selectedClassKey];
+    return { ...current, [scope]: changes };
+  });
+
+  const sharedClassData = feeSchedule[selectedClassKey]
+    || feeSchedule[baseClassKey]
+    || feeSchedule[`${baseClassKey}A`]
+    || feeSchedule[baseClassKey.replace(/Basic\s*/i, 'Grade ')]
+    || INITIAL_FEE_SCHEDULE[selectedClassKey]
+    || INITIAL_FEE_SCHEDULE[baseClassKey]
+    || feeSchedule['Creche']
+    || { baseBill: [], optionalBills: [] };
+
+  const studentDraftKey = activeBillingView === 'single_student' && preparingStudentBill
+    ? `${preparingStudentBill.id || preparingStudentBill.studentId}:${selectedClassKey}:${periodLabel(preparingStudentBill)}` : '';
+  const activeClassData = studentDraftKey ? studentBillDrafts[studentDraftKey] || sharedClassData : sharedClassData;
+  const setFeeSchedule = update => {
+    if (!studentDraftKey) { setSharedFeeSchedule(update); return; }
+    setStudentBillDrafts(current => {
+      const draft = current[studentDraftKey] || structuredClone(sharedClassData);
+      const scoped = { ...feeSchedule, [selectedClassKey]: draft };
+      const updated = typeof update === 'function' ? update(scoped) : update;
+      return { ...current, [studentDraftKey]: updated[selectedClassKey] };
+    });
+  };
+
+
   const allocationIssue = delegated && !coversClass(setup.allocation,selectedClassKey);
   const setupIssue = !portalData.lastSyncedAt || portalData.showingCachedData || portalData.syncErrors?.settingsRes ? 'Refresh the school settings before posting.' : posting ? 'Posting bills…' : setup.busy ? 'Checking billing setup…' : setup.error ||
     (allocationIssue ? 'Ask Head Admin to allocate this billing class.' : '');
@@ -1111,7 +1165,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     setSelectedGradeCategory(categoryId);
     const cat = GRADE_LEVEL_CATEGORIES.find(c => c.id === categoryId);
     if (cat && cat.subLevels.length > 0) {
-      setSelectedSubLevel(cat.subLevels[0].id);
+      setSelectedSubLevel(delegated ? assignedLevels[0]?.id || assignment : cat.subLevels[0].id);
     }
     if (preparingStudentBill) {
       setPreparingStudentBill(null);
@@ -1143,10 +1197,10 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
       setSelectedSubLevel('Nursery 1');
     } else if (compact.includes('kindergarten 2') || compact.includes('kg 2')) {
       setSelectedGradeCategory('kindergarten');
-      setSelectedSubLevel('Kindergarten 2');
+      setSelectedSubLevel(needsSection ? assignment : 'Kindergarten 2');
     } else if (compact.includes('kindergarten') || compact.includes('kg')) {
       setSelectedGradeCategory('kindergarten');
-      setSelectedSubLevel('Kindergarten 1');
+      setSelectedSubLevel(needsSection ? assignment : 'Kindergarten 1');
     } else {
       setSelectedGradeCategory('basic_school');
       setSelectedSubLevel(stream ? `${baseLevel}${stream.toUpperCase()}` : (baseLevel ? `${baseLevel}A` : 'Basic 1A'));
@@ -1754,6 +1808,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
                   <button
                     key={cat.id}
                     type="button"
+                    disabled={delegated && cat.id !== assignedCategory?.id}
                     onClick={() => handleCategoryChange(cat.id)}
                     style={{
                       padding: '8px 16px',
@@ -1795,11 +1850,12 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
             <ChevronRight size={16} /> 2. Sub-Level ({activeCategoryObj.shortName}):
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', flex: 1 }}>
-            {activeSubLevels.map((sub) => {
+            {(needsSection && activeCategoryObj === assignedCategory ? [{id:assignment,label:assignment}] : activeSubLevels).map((sub) => {
               const isSubActive = selectedSubLevel === sub.id;
               return (
                 <button
                   key={sub.id}
+                  disabled={delegated && !coversClass(assignment, sub.id)}
                   type="button"
                   onClick={() => {
                     setSelectedSubLevel(sub.id);
@@ -2620,7 +2676,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
             {availablePeriods.map(p=><option key={billingPeriodLabel(p)}>{billingPeriodLabel(p)}</option>)}
           </select></label>
           <FeeTemplateSync key={selectedClassKey + billingPeriodLabel(period)} setup={setup} blocked={allocationIssue || !!setupIssue} classKey={selectedClassKey} rates={sharedClassData}
-            onLoaded={rates => setSharedFeeSchedule(prev => ({ ...prev, [selectedClassKey]: structuredClone(rates) }))} />
+            source={source} dirty={!!draft} onLoaded={clearLoadedDraft} />
           {/* Optional Bills Quick-Add Bar */}
           <div className="no-print" style={{
             background: '#f8fafc',
