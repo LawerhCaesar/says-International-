@@ -3,15 +3,15 @@ import { api, extractExamRegistrations, getAuthUser } from '../services/api';
 import { portalForRole } from '../lib/recordRules';
 
 const empty = [];
-export function usePeriodRegistrations(store, year, term, explicit = true) {
+export function usePeriodRegistrations(store, year, term, explicit = true, { fresh = false } = {}) {
   const settings = store.academicSettings || {};
   const user = getAuthUser();
   const teacher = portalForRole(user?.role) === 'teacher';
   const current = year === (settings.academicYear || settings.academic_year)
     && term === (settings.academicTerm || settings.academic_term);
   const [attempt, setAttempt] = useState(0);
-  const key = teacher && explicit && !current && year && term ? JSON.stringify([user.id, year, term, attempt]) : '';
-  const revision = key ? JSON.stringify(store.examRegistrations?.map(row => [row.id, row.status])) : '';
+  const key = teacher && (fresh || (explicit && !current)) && year && term ? JSON.stringify([user.id, year, term, attempt]) : '';
+  const revision = key ? JSON.stringify(store.examRegistrations?.map(row => [row.id, row.status, row.subjects])) : '';
   const [response, setResponse] = useState(null);
   useEffect(() => {
     if (!key) return;

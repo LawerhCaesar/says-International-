@@ -142,7 +142,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
   const [teacherNote, setTeacherNote] = useState('');
   const [savedAt, setSavedAt] = useState('');
 
-  const registrations = usePeriodRegistrations(store, year, term, periodTouched.current.year || periodTouched.current.term);
+  const registrations = usePeriodRegistrations(store, year, term, true, { fresh: true });
   const periodStudents = useMemo(() => students.map(student => {
     try {
       const { level, section } = periodPlacement(student, registrations.rows, { year, term });

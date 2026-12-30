@@ -2,8 +2,10 @@
 import assert from 'node:assert/strict';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser = await chromium.launch({ executablePath: process.env.CHROME_EXECUTABLE });
+const subjectTeacher = process.env.TEST_SUBJECT_TEACHER === '1';
+const section = subjectTeacher ? 'A' : 'B';
 const student = { id: '11111111-1111-4111-8111-000000000001', student_id_code: 'TEST-KG2',
-  full_name: 'TEST LEARNER', class_level: 'Kindergarten 2', sub_class: 'Kindergarten 2B' };
+  full_name: 'TEST LEARNER', class_level: 'Kindergarten 2', sub_class: 'Kindergarten 2' + section };
 const period = { academic_year: '2026/2027', term: 'Term 1' };
 const writes = [];
 let saved, available = false;
@@ -19,8 +21,15 @@ async function session(view) {
     if (path === '/academic/catalog/subjects') json = [{name:'Mathematics'}, {name:'French'}];
     if (path === '/academic/teaching-assignments') json = [{user_id:'teacher-test',classes:['KG 2'],subjects:[{name:'Mathematics'}, {name:'French'}]}];
     if (path === '/class-teachers/dashboard') json = {teacher:{full_name:'Test Teacher',class_assigned:'Kindergarten 2'}};
-    if (path === '/exams/registrations' && available) {
-      const row = { ...period, student_id:student.id, class_level:'KG 2', sub_class:'B' };
+    if (path === '/exams/register' && req.method() === 'POST') {
+      const body = req.postDataJSON();
+      available = body.student_id === student.id && body.subjects.includes('Mathematics')
+        && body.academic_year === period.academic_year && body.term === period.term;
+      json = {registration:{...body,id:'active'}};
+    }
+    if (path === '/exams/registrations' && available && url.searchParams.get('academic_year') === period.academic_year
+      && url.searchParams.get('term') === period.term) {
+      const row = { ...period, student_id:student.id, class_level:'KG 2', sub_class:section };
       json = {data:{registrations:[second
         ? {...row,id:'active',registered_subjects:[{subject_name:'Mathematics'}]}
         : {...row,id:'old',subjects:['French'],status:'Cancelled'}],pagination:{total:2}}};
@@ -45,7 +54,7 @@ async function session(view) {
     }
     await route.fulfill({json});
   });
-  await page.goto('http://127.0.0.1:5179/tests/store-harness.html?enabled=1&view=' + view);
+  await page.goto((process.env.TEST_BASE_URL || 'http://127.0.0.1:5179') + '/tests/store-harness.html?enabled=1&view=' + view);
   return page;
 }
 try {
@@ -56,15 +65,22 @@ try {
   });
   await admin.getByRole('button',{name:'Approval notifications, 0 unread'}).waitFor();
   const teacher = await session('teacher-classes');
-  await teacher.evaluate(() => {
+  await teacher.evaluate(subjectTeacher => {
     localStorage.setItem('says_teacher_active_nav','Score Sheet [Entry]');
-    window.mountStore('teacher',true,'teacher-test',{fullName:'Test Teacher',classAssigned:'Kindergarten 2',teacher_designation:'class_teacher'});
-  });
-  await teacher.getByLabel('Sub class level').selectOption({label:'Kindergarten 2B'});
+    window.mountStore('teacher',true,'teacher-test',{fullName:'Test Teacher',classAssigned:'Kindergarten 2',teacher_designation:subjectTeacher ? 'subject_teacher' : 'class_teacher'});
+  }, subjectTeacher);
+  await teacher.getByLabel('Sub class level').selectOption({label:'Kindergarten 2' + section});
   await teacher.getByRole('button',{name:'Refresh registered subjects'}).waitFor();
   assert.ok(await teacher.getByRole('button',{name:'Submit exam for approval'}).isDisabled());
-  available = true;
-  await teacher.getByRole('button',{name:'Refresh registered subjects'}).click();
+  await teacher.getByRole('button',{name:'Exam Registration',exact:true}).click();
+  await teacher.evaluate(async ({student,period}) => {
+    const {api} = await import('/src/services/api.js');
+    await api.createExamRegistration({...period,studentUuid:student.id,classLevel:student.class_level,
+      subjects:['Mathematics'],examType:'End of Term',examCenter:'Hall A'});
+  }, {student,period});
+  assert.ok(available);
+  await teacher.getByRole('button',{name:'Score Sheet [Entry]',exact:false}).click();
+  await teacher.getByLabel('Sub class level').selectOption({label:'Kindergarten 2' + section});
   await teacher.waitForFunction(() => document.querySelector('[aria-label="Subject title"]')?.value === 'Mathematics');
   assert.deepEqual(await teacher.getByLabel('Subject title').locator('option').allTextContents(), ['Mathematics']);
   for (const label of ['Arrival test','Class test 1','Class test 2','Class test 3']) await teacher.getByLabel(label,{exact:true}).fill('80');
@@ -89,7 +105,7 @@ try {
   assert.equal(saved.status,'Published');
   await admin.getByRole('button',{name:'Approval notifications, 0 unread'}).click();
   await admin.getByText('No notifications yet').waitFor();
-  console.log('PASS: KG 2B submission alerted Head Admin, opened the board and cleared on approval');
+  console.log('PASS: KG 2' + section + ' submission alerted Head Admin, opened the board and cleared on approval');
 } catch (error) {
   for (const ctx of browser.contexts()) for (const page of ctx.pages()) console.error((await page.locator('body').innerText()).slice(-1300));
   throw error;

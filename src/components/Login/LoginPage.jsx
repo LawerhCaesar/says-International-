@@ -2,7 +2,7 @@ import { sessionRoleAllowed } from '../../lib/sessionVerification.js';
 import SchoolContactDetails from '../School/SchoolContactDetails';
 import React, { useEffect, useRef, useState } from 'react';
 import { Mail, Lock, Eye, EyeOff, ArrowRight, LogIn, CreditCard, ScanLine, ShieldCheck, Camera, X, User, Phone, ArrowLeft, CheckCircle2, MessageSquareCode } from 'lucide-react';
-import { api, completeSignIn, isClassTeacherAccount, extractAuthToken } from '../../services/api';
+import { api, completeSignIn, verifiedTeacherProfile, extractAuthToken } from '../../services/api';
 import { usePortalData } from '../../data/PortalStore';
 import './Login.css';
 
@@ -262,14 +262,8 @@ export default function LoginPage({ portal, onLoginSuccess, challenge }) {
       setPinStep(true);
       return;
     }
-    const user = { ...session.user, role, requiresSecondFactor:false };
-    if (portal === 'teacher') {
-      const classTeacher = role === 'class_teacher' || isClassTeacherAccount(user);
-      user.classAssigned = user.classAssigned || user.class_assigned || '';
-      user.staffId = user.staffId || user.staff_id || '';
-      user.teacherDesignation = classTeacher ? 'class_teacher' : 'subject_teacher';
-      user.isClassTeacher = classTeacher;
-    }
+    const verified = { ...session.user, role, requiresSecondFactor:false };
+    const user = portal === 'teacher' ? verifiedTeacherProfile(verified, loginUser) : verified;
     user.fullName = user.fullName || user.full_name || user.name || email;
     onLoginSuccess();
     completeSignIn(token, user, portal);

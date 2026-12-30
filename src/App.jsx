@@ -12,7 +12,7 @@ import StudentPortal from './portals/StudentPortal';
 import AdminPortal from './portals/AdminPortal';
 import AccountantPortal from './portals/AccountantPortal';
 import { PortalDataProvider } from './data/PortalStore';
-import { api, getAuthToken, getAuthUser, setAuthUser, clearPrivateCache, SESSION_REVISION, SIGN_IN_AGAIN } from './services/api';
+import { api, verifiedTeacherProfile, getAuthToken, getAuthUser, setAuthUser, clearPrivateCache, SESSION_REVISION, SIGN_IN_AGAIN } from './services/api';
 import './App.css';
 
 const REQUIRES_AUTH = ['admin', 'accountant', 'parent', 'teacher', 'student'];
@@ -92,7 +92,8 @@ function AppRoutes() {
           else setPrompt(true);
           return;
         }
-        const user = { ...session.user, role, requiresSecondFactor:false };
+        const verified = { ...session.user, role, requiresSecondFactor:false };
+        const user = activePortal === 'teacher' ? verifiedTeacherProfile(verified, previous) : verified;
         if (activePortal === 'admin') {
           user.adminRole = role;
           localStorage.setItem('says_admin_role', role);

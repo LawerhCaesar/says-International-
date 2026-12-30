@@ -731,6 +731,22 @@ export function isClassTeacherAccount(user) {
   return false;
 }
 
+// A verified generic teacher session may omit the designation supplied at sign-in.
+export function verifiedTeacherProfile(user, previous) {
+  const same = user.id && user.id === previous?.id ? previous : {};
+  const specified = user.role !== 'teacher' || user.teacherDesignation || user.teacher_designation
+    || user.designation || user.isClassTeacher != null || user.is_class_teacher != null
+    || user.requiresClassTeacherPasscode != null || user.requires_class_teacher_passcode != null;
+  const classTeacher = isClassTeacherAccount(specified ? user : same);
+  return {
+    ...user,
+    classAssigned: user.classAssigned ?? user.class_assigned ?? same.classAssigned ?? same.class_assigned ?? '',
+    staffId: user.staffId || user.staff_id || same.staffId || same.staff_id || '',
+    teacherDesignation: classTeacher ? 'class_teacher' : 'subject_teacher',
+    isClassTeacher: classTeacher,
+  };
+}
+
 export function enrichTeacherSession(user = {}) {
   const email = String(user.email || '').trim();
   const local = lookupRegisteredAccount(email) || lookupRegisteredAccount(user.staffId || user.staff_id);
