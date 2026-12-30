@@ -165,6 +165,8 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
     applicationsTotal = null,
   } = usePortalData();
 
+  const [scoreSearch, setScoreSearch] = useState('');
+  const [scoreOrder, setScoreOrder] = useState('asc');
   const [scoreTarget, setScoreTarget] = useState(null);
   const [activeNav, setActiveNavState] = useState(() => {
     return localStorage.getItem('says_admin_active_nav') || 'Dashboard';
@@ -183,6 +185,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
         setActiveNav(e.detail.nav);
         if (e.detail.scoreId) {
           setAcademicSimsModal(null);
+          setScoreSearch('');
           setScoreTarget(e.detail.scoreId);
           return;
         }
@@ -276,6 +279,18 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
       return { ...result, lecturer: teacher?.name || teacher?.fullName || result.lecturer || result.instructor, studentName: student?.fullName || (result.studentName === 'N/A' ? '' : result.studentName), displayStudentId: student?.studentId || result.studentId };
     });
   }, [results, onboardedStudents, teacherDirectory]);
+
+  const visibleScores = useMemo(() => {
+    const terms = scoreSearch.toLowerCase().trim().split(/\s+/);
+    const direction = scoreOrder === 'asc' ? 1 : -1;
+    return examPendingResults.filter(row => {
+      const student = [row.studentName, row.displayStudentId].join(' ').toLowerCase();
+      return terms.every(term => student.includes(term));
+    }).sort((a, b) => {
+      if (!a.studentName || !b.studentName) return Number(!a.studentName) - Number(!b.studentName);
+      return direction * a.studentName.localeCompare(b.studentName, 'en', { sensitivity: 'base' });
+    });
+  }, [examPendingResults, scoreSearch, scoreOrder]);
 
   useEffect(() => {
     if (!scoreTarget || activeNav !== 'Transcripts & Results') return;
@@ -2783,10 +2798,25 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                   <span className="status-pill status-pill--info">
                     {syncErrors.scoreSheetsRes || syncErrors.connection
                       ? <span role="alert">Scores may be incomplete. Refresh scores to retry.</span>
-                      : <>{(results || []).filter(canApproveScore).length} Pending Review</>}
+                      : <>{pendingResultsCount} Pending Review</>}
                   </span>
                 </div>
 
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, padding: '12px 16px' }}>
+                  <div style={{ position: 'relative', flex: '1 1 260px' }}>
+                    <Search aria-hidden="true" size={16} style={{ position: 'absolute', left: 12, top: 12, color: 'var(--gray-400)' }} />
+                    <input type="search" aria-label="Search uploaded scores by student name or ID" placeholder="Search by student name or ID"
+                      value={scoreSearch} onChange={event => setScoreSearch(event.target.value)}
+                      style={{ width: '100%', padding: '10px 12px 10px 36px', borderRadius: 8, border: '1px solid var(--gray-300)' }} />
+                  </div>
+                  <select aria-label="Sort uploaded scores by student name" value={scoreOrder} onChange={event => setScoreOrder(event.target.value)}
+                    style={{ padding: 10, borderRadius: 8, border: '1px solid var(--gray-300)' }}>
+                    <option value="asc">Student name A–Z</option>
+                    <option value="desc">Student name Z–A</option>
+                  </select>
+                  {scoreSearch && <button type="button" className="btn btn-outline-green" onClick={() => setScoreSearch('')}>Clear search</button>}
+                  <span role="status" style={{ fontSize: 13 }}>{visibleScores.length} of {examPendingResults.length} scores</span>
+                </div>
                 <div className="panel__body" style={{ padding: 0, overflowX: 'auto' }}>
                   <table className="data-table">
                     <thead>
@@ -2803,11 +2833,11 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {examPendingResults.length === 0 ? (
+                      {visibleScores.length === 0 ? (
                         <tr>
-                          <td colSpan={9} style={{ color: '#94a3b8', fontWeight: 600 }}>No exam scores awaiting approval.</td>
+                          <td colSpan={9} style={{ color: '#94a3b8', fontWeight: 600 }}>{examPendingResults.length ? 'No students match this search.' : 'No exam scores awaiting approval.'}</td>
                         </tr>
-                      ) : examPendingResults.map((r) => (
+                      ) : visibleScores.map((r) => (
                         <tr id={'score-review-' + (r.backendId || r.id)} tabIndex={-1} key={r.id || `${r.studentId}-${r.subject}`} style={{ background: r.status === 'Declined' ? '#fff1f2' : r.status === 'Pending Approval' ? '#fffbeb' : 'transparent' }}>
                           <td>
                             <strong>{r.studentName || MISSING_SCORE}</strong>

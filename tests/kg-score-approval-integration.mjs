@@ -53,7 +53,9 @@ async function session(view) {
     if (path === '/results' && saved && !saved.is_published) json = [{...saved, status:'Class Score Recorded',has_exam_score:false}];
     if (path === '/sims/score-sheets' && saved) {
       const draft = {...saved,id:'draft',entry_key:'draft',student_id:'other',status:'Class Score Recorded',has_exam_score:false};
-      json = {entries:second ? [{entry:saved}] : [draft],total_pages:2};
+      const declined = {...saved,id:'declined',entry_key:'declined',student_id:secondStudent.id,student_name:secondStudent.full_name,
+        status:'Declined',is_published:false,decline_note:'Correct marks',subject:'French'};
+      json = {entries:second ? [{entry:saved}] : [draft,declined],total_pages:2};
     }
     await route.fulfill({json});
   });
@@ -131,6 +133,19 @@ try {
   const row = admin.getByRole('row').filter({hasText:'Mathematics'}).filter({hasText:'82%'});
   await row.getByRole('button',{name:/Approve Result/}).waitFor();
   assert.equal(await admin.getByRole('button',{name:/Approve Result/}).count(),1);
+  const names = admin.locator('tr[id^="score-review-"] td:first-child strong');
+  const boardSearch = admin.getByRole('searchbox',{name:/Search uploaded scores/});
+  assert.deepEqual(await names.allTextContents(), ['TEST LEARNER','ZED EXAMPLE']);
+  await admin.getByLabel('Sort uploaded scores by student name').selectOption('desc');
+  assert.deepEqual(await names.allTextContents(), ['ZED EXAMPLE','TEST LEARNER']);
+  await boardSearch.fill('example zed');
+  assert.deepEqual(await names.allTextContents(), ['ZED EXAMPLE']);
+  await boardSearch.fill('missing');
+  await admin.getByText('No students match this search.').waitFor();
+  await admin.getByRole('button',{name:'Clear search'}).click();
+  assert.equal(await names.count(),2);
+  await boardSearch.fill('test-kg2');
+  assert.deepEqual(await names.allTextContents(), ['TEST LEARNER']);
   await row.getByRole('button',{name:/Approve Result/}).click();
   await admin.getByRole('button',{name:/Approve Result/}).waitFor({state:'detached'});
   assert.equal(saved.status,'Published');
