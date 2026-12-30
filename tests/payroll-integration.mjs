@@ -62,6 +62,7 @@ try {
     workspace.history.push({action, actor:'Demo manager', at:new Date().toISOString()});
     workspace.version += 'x';
     if (action === 'profile') {
+      assert.deepEqual(body.deductions, [{ label: 'Tier 3 pension', amount: 9900 }]);
       assert.equal(body.basic, 330000);
       assert.equal(body.allowances[0].amount, 20000);
       assert.equal(body.reason, person.profile ? 'Annual review' : 'Initial salary setup');
@@ -99,6 +100,7 @@ try {
     }
     return route.fulfill({ json: { action, period: workspace.period, version: workspace.version } });
   });
+  await page.clock.setFixedTime(new Date('2026-12-15T12:00:00Z'));
   const open = async (view, role, restore = true) => {
     await page.goto('http://127.0.0.1:' + (process.env.PAYROLL_TEST_PORT || 5179) + '/tests/store-harness.html?view=' + view);
     await page.addStyleTag({ path: 'src/index.css' });
@@ -140,10 +142,18 @@ try {
   await click('Set up salaries');
   await label('Employee').selectOption('staff-1');
   await label('Basic salary (GHS)').fill('3300');
+  const preview = page.locator('.pr-deductions');
+  for (const value of ['425.34', '181.50', '445.50', '165.00'])
+    assert.ok((await preview.innerText()).includes(value), value);
+  await preview.getByRole('checkbox').check();
+  await preview.getByRole('spinbutton').fill('3');
+  await text('GHS 99.00');
   await label('Payment method').selectOption('cash');
   await click('+ Add allowance');
   await label('Description').fill('Transport');
   await label('Amount (GHS)').fill('200');
+  await text('GHS 460.34');
+  await text('GHS 2,759.16');
   assert.equal(await label('Reason (optional)').inputValue(), '');
   await click('Save salary terms');
   const confirmation = page.getByRole('status').filter({hasText:'Salary terms saved for Sample Employee from'});
@@ -152,6 +162,7 @@ try {
   assert.ok(requests.at(-1).endsWith('/' + workspace.period));
   await label('Employee').selectOption('staff-1');
   assert.equal(await label('Basic salary (GHS)').inputValue(), '3300');
+  assert.equal(await preview.getByRole('spinbutton').inputValue(), '3');
   const beforeEdit = requests.length;
   await click('Save salary terms');
   assert.equal(await label('Reason for change').evaluate(input => input.validity.valueMissing), true);

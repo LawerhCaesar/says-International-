@@ -724,3 +724,35 @@
   opacity: .6;
   cursor: not-allowed;
 }
+
+.pr-deductions dl {
+  margin: 12px 0;
+}
+.pr-deductions dl > div,
+.pr-deductions .pr-tier {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 9px 0;
+}
+.pr-deductions dl > div + div {
+  border-top: 1px solid var(--line);
+}
+.pr-deductions small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+.pr-deductions dd {
+  margin: 0;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.pr-deductions .pr-totals {
+  background: #f3f1fb;
+  color: #432989;
+  padding: 4px 14px;
+  border-radius: 10px;
+}

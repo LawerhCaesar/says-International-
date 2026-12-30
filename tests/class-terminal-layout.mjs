@@ -64,7 +64,7 @@ try {
   await page.evaluate(() => document.body.classList.add('accounting-printing'));
   assert.equal(await page.locator('.accounting-print .assessment-report-sheet:visible').count(), 2);
   await checkSheet(page.locator('.accounting-print .assessment-report-sheet').first());
-  const pdf = await page.pdf({ path:join(tmpdir(),'terminal-sample.pdf'), format:'A4', printBackground:true, margin:{top:'12mm',bottom:'12mm',left:'12mm',right:'12mm'} });
+  const pdf = await page.pdf({ path:join(tmpdir(),'terminal-sample.pdf'), format:'A4', printBackground:false, margin:{top:'12mm',bottom:'12mm',left:'12mm',right:'12mm'} });
   assert.equal(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)?.length,2);
   await page.emulateMedia({media:'screen'});
   await page.goto(page.url().replace('view=class-terminal','view=individual-terminal'));
@@ -77,6 +77,11 @@ try {
     await page.emulateMedia({media});
     const sheet = page.locator(media==='screen' ? '.assessment-report-dialog .assessment-report-sheet' : '.accounting-print .assessment-report-sheet');
     await sheet.waitFor();
+    const bars = sheet.locator('.class-report-bar svg rect:last-child');
+    assert.deepEqual(await bars.evaluateAll(rects => rects.map(rect => {
+      const track = rect.previousElementSibling.getBoundingClientRect();
+      return Math.round(100 * rect.getBoundingClientRect().width / track.width);
+    })), [40, 82, 82, 82, 82]);
     assert.deepEqual(await sheet.locator('.terminal-sheet-stats dt').allTextContents(), ['No. of subjects','Total score']);
     assert.deepEqual(await sheet.locator('.terminal-sheet-stats dd').allTextContents(), ['5','368']);
     assert.ok((await sheet.locator('thead th').allTextContents()).includes('Grade'));

@@ -24,7 +24,10 @@ export function SubjectPerformance({ rows }) {
   return <div className="class-report-chart" role="group" aria-label="Subject performance out of 100">
     {scored.map((row,i) => <div className="class-report-bar" key={i}>
       <span>{row.subject}</span>
-      <div aria-hidden="true"><i style={{width: Number(row.total) + '%'}} /></div>
+      <svg aria-hidden="true" width="100%" height="10" viewBox="0 0 100 10" preserveAspectRatio="none">
+        <rect width="100" height="10" fill="#f1f5f9" />
+        <rect width={Number(row.total)} height="10" fill="#245b83" />
+      </svg>
       <b>{row.total}</b>
     </div>)}
   </div>;

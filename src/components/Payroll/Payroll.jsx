@@ -1,3 +1,4 @@
+import { salaryEstimate, percentOf, tierLabel, isTierThree } from '../../services/payrollDeductions.mjs';
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -213,8 +214,11 @@ function ChooseStaff({ rows, value, onChange }) {
     </label>
   );
 }
-function Items({ name, items }) {
-  const [rows, setRows] = useState(items.map((item, i) => ({ ...item, key: i })));
+function asRows(items = []) {
+  return items.map((item, key) => ({ ...item, key }));
+}
+
+function Items({ name, rows, setRows }) {
   const key = useRef(rows.length);
   return (
     <section>
@@ -234,6 +238,10 @@ function Items({ name, items }) {
               step="0.01"
               required
               defaultValue={r.amount / 100 || ''}
+              onChange={e => {
+                const amount = Math.round(e.target.valueAsNumber * 100) || 0;
+                setRows(rows.map(x => x.key === r.key ? { ...x, amount } : x));
+              }}
             />
           </label>
           <button type="button" onClick={() => setRows(rows.filter((x) => x.key !== r.key))}>
@@ -247,8 +255,33 @@ function Items({ name, items }) {
     </section>
   );
 }
-function Salary({ person, period, save, rebuild }) {
+function Salary({ person, period, save, rebuild, schedule, policy }) {
   const profile = person.profile;
+  const existing = profile?.deductions || [];
+  const savedTier = existing.find(isTierThree);
+  const [basic, setBasic] = useState(profile?.basic || 0);
+  const [allowances, setAllowances] = useState(() => asRows(profile?.allowances));
+  const [others, setOthers] = useState(() => asRows(existing.filter(item => item !== savedTier)));
+  const [tierEnabled, setTierEnabled] = useState(!!savedTier);
+  const [rate, setRate] = useState(() => savedTier && profile.basic
+    ? String(Number((savedTier.amount * 100 / profile.basic).toFixed(2))) : '');
+  const [rateEdited, setRateEdited] = useState(false);
+  const tier = !tierEnabled ? 0 : savedTier && !rateEdited && basic === profile.basic
+    ? savedTier.amount : percentOf(basic, rate);
+  const sum = rows => rows.reduce((total, row) => total + (row.amount || 0), 0);
+  const extra = sum(allowances);
+  const estimate = salaryEstimate({ basic, period, schedule, policy, allowances: extra });
+  const total = estimate.employee + estimate.paye + tier + sum(others);
+  const net = basic + extra - total;
+  const amount = value => Number.isFinite(value) ? 'GHS ' + money(value) : '—';
+  function recurringDeductions(rows) {
+    if (tierEnabled) {
+      if (rows.some(isTierThree)) throw new Error('Remove the duplicate Tier 3 entry from Other deductions.');
+      if (!tier) throw new Error('Tier 3 must be at least GHS 0.01.');
+      rows.push({ label: savedTier?.label || tierLabel, amount: tier });
+    }
+    return rows;
+  }
   const [method, setMethod] = useState(profile?.method || 'bank');
   const [change, setChange] = useState(false);
   const replace = method !== 'cash' && (change || profile?.method !== method || !profile?.destination_masked);
@@ -264,7 +297,7 @@ function Salary({ person, period, save, rebuild }) {
       basic: pesewas(f.get('basic')),
       method,
       allowances: items('allowances'),
-      deductions: items('deductions'),
+      deductions: recurringDeductions(items('deductions')),
       reason: f.get('reason').trim() || (profile === null ? 'Initial salary setup' : ''),
       ...(replace
         ? { destination: { provider: f.get('provider').trim(), account: f.get('account').trim() } }
@@ -287,6 +320,7 @@ function Salary({ person, period, save, rebuild }) {
             min="0.01"
             step="0.01"
             defaultValue={profile ? profile.basic / 100 : ''}
+            onChange={e => setBasic(Math.round(e.target.valueAsNumber * 100) || 0)}
           />
         </label>
         <label>
@@ -318,8 +352,51 @@ function Salary({ person, period, save, rebuild }) {
           </label>
         </div>
       )}
-      <Items name="allowances" items={profile?.allowances || []} />
-      <Items name="deductions" items={profile?.deductions || []} />
+      <Items name="allowances" rows={allowances} setRows={setAllowances} />
+      <section className="pr-deductions" aria-label="Deductions">
+        <h3>Deductions</h3>
+        <p>Full-month estimate for resident employees. Payroll applies the approved policy and any proration.</p>
+        {estimate.warning && <p role="status">{estimate.warning} {estimate.limits &&
+          <span>{amount(estimate.limits.minimum)} – {amount(estimate.limits.maximum)}</span>}</p>}
+        <dl>
+          <div><dt>Employee pension · 5.5% of basic</dt><dd>{amount(estimate.employee)}</dd></div>
+          <div><dt>PAYE {estimate.marginal != null && `· ${estimate.marginal}% marginal rate`}
+            {estimate.taxable > 0 && <small>Progressive tax on {amount(estimate.taxable)} including allowances
+              after employee pension · {(100 * estimate.paye / estimate.taxable).toFixed(2)}% effective</small>}
+          </dt><dd>{amount(estimate.paye)}</dd></div>
+        </dl>
+        <label className="pr-check">
+          <input type="checkbox" checked={tierEnabled} onChange={e => setTierEnabled(e.target.checked)} />
+          Tier 3 pension (optional)
+        </label>
+        {tierEnabled && <>
+          <div className="pr-tier">
+            <label>Tier 3 (% of basic)
+              <input type="number" required min="0.01" max="100" step="0.01" value={rate}
+                onChange={e => { setRateEdited(true); setRate(e.target.value); }} />
+            </label>
+            <strong>{amount(tier)}</strong>
+          </div>
+          <p>Saved as a fixed monthly amount under “{savedTier?.label || tierLabel}”. Finance must map this
+            deduction first. Payroll deducts it after PAYE. If the scheme qualifies for tax relief, ask Finance
+            to review it before processing.</p>
+        </>}
+        <dl className="pr-totals" aria-live="polite">
+          <div><dt>Total employee deductions including other deductions</dt><dd>{amount(total)}</dd></div>
+          <div><dt>Estimated take-home pay</dt><dd>{amount(net)}</dd></div>
+        </dl>
+        {net < 0 && <p role="alert">Employee deductions exceed gross pay.</p>}
+        <h4>Mandatory pension contributions</h4>
+        <p>The employer adds 13% to the employee’s 5.5%. The two tiers below share this fund and do not reduce take-home pay again.</p>
+        <dl>
+          <div><dt>Employer contribution · 13%</dt><dd>{amount(estimate.employer)}</dd></div>
+          <div><dt>Tier 1 · SSNIT · 13.5%<small>Includes NHIS · 2.5% of basic · {amount(estimate.nhis)}</small>
+            {estimate.tierOne > percentOf(basic, 13.5) && <small>SSNIT minimum applies. Finance must reconcile the difference.</small>}</dt>
+            <dd>{amount(estimate.tierOne)}</dd></div>
+          <div><dt>Tier 2 · Occupational pension · 5%</dt><dd>{amount(estimate.tierTwo)}</dd></div>
+        </dl>
+      </section>
+      <Items name="deductions" rows={others} setRows={setOthers} />
       <label>
         {profile === null ? 'Reason (optional)' : 'Reason for change'}
         <input name="reason" required={profile !== null} maxLength={250}
@@ -629,7 +706,7 @@ function Panel({ data, view, period, role, save, navigate, reviewRequired }) {
           <button className="pr-primary" onClick={() => navigate('run')}>Continue to prepare &amp; review <ArrowRight size={16} /></button>
         )}
         {select(eligible)}
-        {person && <Salary rebuild={!!run && missing.every(s => s.staff_id === employee)} key={employee} person={person} period={period} save={save} />}
+        {person && <Salary rebuild={!!run && missing.every(s => s.staff_id === employee)} key={period + employee} schedule={data.gra_paye} policy={data.school_policy} person={person} period={period} save={save} />}
       </>
     );
   }

@@ -40,6 +40,6 @@ export function salaryEstimate({ period, basic, allowances = 0, schedule, policy
     remaining -= portion;
   }
   return { employee, taxable, marginal, paye: Math.round(tax / 10000),
-    employer: percentOf(basic, 13), tierOne: percentOf(basic, 13.5),
+    employer: percentOf(basic, 13), tierOne: Math.max(year === 2026 ? 7940 : 0, percentOf(basic, 13.5)),
     tierTwo: percentOf(basic, 5), nhis: percentOf(basic, 2.5) };
 }
