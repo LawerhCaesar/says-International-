@@ -2,7 +2,7 @@ import { classTeacherCatalog } from '../lib/classTeacherCatalog.js';
 import { readAll } from '../lib/readAll.js';
 import { catalogNames } from '../lib/catalogNames.js';
 import { extractReportRemarks } from '../lib/terminalReportRemarks.js';
-import { assertCompulsoryInitialBill } from '../lib/initialBillRules.js';
+import { assertCompulsoryInitialBill, compulsoryBillBreakdown } from '../lib/initialBillRules.js';
 import { hasConfirmedPayment } from '../lib/pvPaymentHistory.js';
 import { feeTemplateSnapshot } from '../lib/feeTemplateContract.js';
 import { portalLink, isSessionVerificationError, sessionRoleAllowed } from '../lib/sessionVerification.js';
@@ -257,9 +257,14 @@ export async function request(endpoint, options = {}) {
 export function sanitizePostedBillItems(items = []) {
   return (Array.isArray(items) ? items : [])
     .map((item) => ({
-      details: String(item?.details || item?.description || item?.name || 'Fee item').trim().slice(0, 100) || 'Fee item',
-      amount: Number(item?.amount ?? item?.fee ?? 0) || 0,
+      details: String(item?.details || item?.description || item?.name || 'Fee item').trim(),
+      amount: Number(item?.amount ?? item?.fee ?? 0),
       serviceId: String(item?.serviceId || item?.service_id || item?.id || '').trim(),
+      catalog_item_id: String(item?.catalog_item_id ?? item?.catalogItemId ?? item?.id ?? item?.service_id ?? item?.serviceId ?? '').trim(),
+      is_optional: item?.is_optional ?? item?.isOptional ?? item?.optional ?? false,
+      account_id: item?.account_id ?? item?.accountId,
+      account_code: item?.account_code ?? item?.accountCode,
+      account_name: item?.account_name ?? item?.accountName,
     }))
     .filter((item) => item.details);
 }
@@ -406,18 +411,6 @@ function studentNamesMatch(a, b) {
   return Boolean(n(a) && n(a) === n(b));
 }
 
-function optionalServiceId(item, name) {
-  const explicit = String(item?.serviceId || item?.service_id || item?.id || '').trim();
-  if (explicit && !/^optional:/i.test(explicit)) return explicit.slice(0, 100);
-  const slug = String(name || '')
-    .toLowerCase()
-    .replace(/&/g, ' and ')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 100);
-  return slug || 'optional-service';
-}
-
 function splitBillItemsForStudentLedger(items = []) {
   const list = sanitizePostedBillItems(items);
   let tuitionFee = 0;
@@ -427,27 +420,21 @@ function splitBillItemsForStudentLedger(items = []) {
   list.forEach((item) => {
     const details = item.details.replace(/^OPTIONAL:\s*/i, '').trim();
     const lower = item.details.toLowerCase();
-    if (/^optional:/.test(lower) || /motivation levy|bus transport|feeding|pick up card|lunch|canteen/.test(lower)) {
-      optionalServices.push({
-        service_id: optionalServiceId(item, details),
-        name: details.slice(0, 255) || 'Optional service',
-        amount: item.amount,
-      });
-      return;
-    }
+    // Optional eligibility comes from saved catalogue classification, not words
+    // such as "feeding" in an explicitly compulsory item's name.
     if (/stationer|textbook|exercise book/.test(lower)) {
-      stationeryFee += item.amount;
+      stationeryFee += Math.round(item.amount * 100);
       stationeryBreakdown.push({
         name: details.slice(0, 255) || 'Stationery',
         cost: item.amount,
       });
       return;
     }
-    tuitionFee += item.amount;
+    tuitionFee += Math.round(item.amount * 100);
   });
   return {
-    tuition_fee: tuitionFee,
-    stationery_fee: stationeryFee,
+    tuition_fee: tuitionFee / 100,
+    stationery_fee: stationeryFee / 100,
     optional_services: optionalServices,
     stationery_package_breakdown: stationeryBreakdown,
   };
@@ -2409,12 +2396,13 @@ export const api = {
       student_id: bill.student_id || bill.studentId || '',
       student_name: bill.student_name || bill.studentName || '',
       class_level: classLevelForBillPost(bill.class_level || bill.classLevel),
-      items,
+      items: compulsoryBillBreakdown(items),
       total_amount: Number(bill.total_amount ?? bill.totalAmount) || items.reduce((sum, item) => sum + item.amount, 0),
       term: normalizeBillTerm(bill.term),
     };
     return await request('/finance/bills/post', {
       method: 'POST',
+      headers: { 'Idempotency-Key': await stableBillKey(payload) },
       body: JSON.stringify(payload),
     });
   },
@@ -2446,6 +2434,7 @@ export const api = {
       class_level: classLevelForBillPost(bill.class_level || bill.classLevel),
       tuition_fee: split.tuition_fee,
       stationery_fee: split.stationery_fee,
+      items_breakdown: compulsoryBillBreakdown(items),
       optional_services: split.optional_services,
       arrears_brought_forward: Number(bill.arrears_brought_forward || 0) || 0,
       scholarship_discount: Number(bill.scholarship_discount || 0) || 0,
