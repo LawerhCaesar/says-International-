@@ -7,10 +7,11 @@ let releaseSlow;const slow=new Promise(resolve=>releaseSlow=resolve);
 let releaseReload;let reloadGate=null;let failFees=false;let calls=[];
 const appId='11111111-1111-4111-8111-111111111111';
 const stuId='22222222-2222-4222-8222-222222222222';
-let students=[{id:stuId,student_id_code:'CODE-1',full_name:'Same Name',application_id:appId,status:'ACTIVE'}, {id:'33333333-3333-4333-8333-333333333333',student_id_code:'CODE-2',full_name:'Same Name'}];
+let students=[{id:stuId,student_id_code:'CODE-1',full_name:'Same Name',class_level:'Basic 1',class_section:'Basic 1A',application_id:appId,status:'ACTIVE'}, {id:'33333333-3333-4333-8333-333333333333',student_id_code:'CODE-2',full_name:'Same Name'}];
 let fees=[{id:'invoice-1',student_id:stuId,student_name:'Same Name',billed_amount:100,paid_amount:0}];
-let apps=[{id:appId,learner_name:'Same Name',status:'Submitted'}];
+let apps=[{id:appId,learner_name:'Same Name',applying_level:'Basic 1',form_data:{classSection:'Basic 1A',applyingClass:'Basic 1'},status:'Submitted'}];
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
+const enrolments = new Map();
 await page.route('**/api/**',async route=>{
  const req=route.request();const path=new URL(req.url()).pathname.replace('/api/v1','');calls.push({path,method:req.method()});
  if(reloadGate)await reloadGate;
@@ -18,6 +19,16 @@ await page.route('**/api/**',async route=>{
  let value=[],status=200;
  if(path==='/academic/settings')value={academicYear:'2026/2027',academicTerm:'Term 1'};
  if(path==='/students')value=students;
+ if(path==='/sims/semester-registration'){
+   if(req.method()==='POST'){
+     const input=req.postDataJSON();
+     value={...input,id:'reg-'+input.student_id,status:'Active',report_scope_verified:true};
+     enrolments.set(input.student_id,value);
+   }else{
+     const id=new URL(req.url()).searchParams.get('student_id');
+     value=[...enrolments.values()].filter(row=>!id||row.student_id===id);
+   }
+ }
  if(path==='/finance/fees'){value=fees;if(failFees){status=503;value={detail:'Fees unavailable'};}}
  if(path==='/admissions/applications')value=apps;
  if(path===`/students/${stuId}`&&req.method()==='PUT')value={student:students[0]};
@@ -25,7 +36,7 @@ await page.route('**/api/**',async route=>{
  await route.fulfill({status,contentType:'application/json',body:JSON.stringify(value)});
 });
 try{
- await page.goto('http://127.0.0.1:5179/tests/store-harness.html?enabled=1');
+ await page.goto((process.env.TEST_BASE_URL || 'http://127.0.0.1:5179')+'/tests/store-harness.html?enabled=1');
  await page.waitForFunction(()=>window.testStore?.studentFees.length===1);
  assert.equal(await page.evaluate(()=>window.testStore.isRefreshingBackend),true,'fees must render while another API is blocked');
  await page.waitForFunction(()=>window.testStore.onboardedStudents.length===2);
@@ -42,13 +53,15 @@ try{
  assert.equal(await page.evaluate(()=>window.testStore.studentFees[0].paidAmount),30,'failure preserves last confirmed records');
  failFees=false;
  calls=[];
- await page.evaluate(id=>window.testStore.onboardStudent({applicationId:id,fullName:'Same Name',dob:'2016-01-01'}),appId);
+ await page.evaluate(id=>window.testStore.onboardStudent({applicationId:id,fullName:'Same Name',classSection:'Basic 1A',dob:'2016-01-01'}),appId);
  assert.equal(calls.filter(c=>c.path==='/students/onboard').length,0,'linked student must be updated instead of created again');
  assert.equal(await page.evaluate(()=>window.testStore.studentFees.length),1,'onboarding must not invent a second invoice');
  calls=[];
  await page.evaluate(id=>window.testStore.updateApplicationStatus(id,'Enrolled'),appId);
  assert.equal(calls.filter(c=>c.path.endsWith('/enroll')).length,1);
  assert.equal(calls.filter(c=>c.path==='/students/onboard').length,0);
+ assert.equal(enrolments.size,1);
+ assert.equal(calls.filter(c=>c.path==='/sims/semester-registration' && c.method==='POST').length,0);
  fees=[];students=[];await page.evaluate(()=>window.testStore.refreshBackendData());
  assert.equal(await page.evaluate(()=>window.testStore.studentFees.length),0);
  assert.equal(await page.evaluate(()=>window.testStore.onboardedStudents.length),0,'removed students must not be resurrected');

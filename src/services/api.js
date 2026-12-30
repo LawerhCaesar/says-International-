@@ -306,6 +306,9 @@ export function mapExamRegistration(raw, fallback = {}) {
     examType: source.exam_type || source.examType || fallback.examType || '',
     examCenter: source.exam_center || source.examCenter || fallback.examCenter || '',
     subjects: catalogNames(typeof subjects === 'string' ? subjects.split(/[,;\n]/) : subjects),
+    scoreEntryStatus: source.score_entry_status ?? source.scoreEntryStatus,
+    scoreEntryReady: source.score_entry_ready ?? source.scoreEntryReady,
+    scoreEntrySubjects: source.score_entry_subjects ?? source.scoreEntrySubjects,
     indexNumber: source.index_number || source.indexNumber || fallback.indexNumber || '',
     notes: source.notes || fallback.notes || '',
     status: source.is_active === false || source.active === false || source.deleted_at ? 'Inactive' : source.status || 'Registered - Hall Pass Valid',
@@ -2646,8 +2649,11 @@ export const api = {
   },
 
   // --- Semester & Exam Registrations ---
-  getSemesterRegistrations: async () => {
-    return await request('/sims/semester-registration');
+  getSemesterRegistrations: async (scope) => {
+    const query = scope ? '?' + new URLSearchParams({
+      student_id: scope.studentId, academic_year: scope.academicYear, term: scope.term,
+    }) : '';
+    return request('/sims/semester-registration' + query);
   },
 
   createSemesterRegistration: async (regData) => {

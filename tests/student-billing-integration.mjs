@@ -5,11 +5,22 @@ const browser=await chromium.launch({headless:true,...(process.env.CHROME_EXECUT
 const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
 const appId='11111111-1111-4111-8111-111111111111',studentId='22222222-2222-4222-8222-222222222222';
 let apps=[],students=[],fees=[],calls=[],failBill=false;
+const enrolments = new Map();
 await page.route('**/api/**',async route=>{
  const req=route.request(),path=new URL(req.url()).pathname.replace('/api/v1',''),method=req.method(),body=path==='/admissions/applications' && method==='POST' ? JSON.parse(req.postData().match(/\r\n\r\n(\{[^]*?\})\r\n--/)[1]) : req.postDataJSON();
  calls.push({path,method,body,key:req.headers()['idempotency-key']});let value=[],status=200;
  if(path==='/academic/settings')value={academicYear:'2026/2027',academicTerm:'Term 1'};
  if(path==='/students')value=students;
+ if(path==='/sims/semester-registration'){
+   if(req.method()==='POST'){
+     const input=req.postDataJSON();
+     value={...input,id:'reg-'+input.student_id,status:'Active',report_scope_verified:true};
+     enrolments.set(input.student_id,value);
+   }else{
+     const id=new URL(req.url()).searchParams.get('student_id');
+     value=[...enrolments.values()].filter(row=>!id||row.student_id===id);
+   }
+ }
  if(path==='/finance/fees')value=fees;
  if(path==='/admissions/applications'){
   if(method==='POST'){await new Promise(r=>setTimeout(r,100));apps=[{id:appId,...body,status:'Submitted'}];value=apps[0];}else value=apps;
@@ -26,9 +37,9 @@ await page.route('**/api/**',async route=>{
  await route.fulfill({status,contentType:'application/json',body:JSON.stringify(value)});
 });
 try{
- await page.goto('http://127.0.0.1:5179/tests/store-harness.html?enabled=1');
+ await page.goto((process.env.TEST_BASE_URL || 'http://127.0.0.1:5179')+'/tests/store-harness.html?enabled=1');
  await page.waitForFunction(()=>window.testStore&&!window.testStore.isRefreshingBackend);
- const application={firstName:'Bortey',surname:'Borketey',dob:'2014-01-01',applyingClass:'Basic 7',academicYear:'2026/2027',academicTerm:'Term 1'};
+ const application={firstName:'Bortey',surname:'Borketey',dob:'2014-01-01',applyingClass:'Basic 7',classSection:'Basic 7B',academicYear:'2026/2027',academicTerm:'Term 1'};
  await page.evaluate(a=>Promise.all([window.testStore.submitApplication(a),window.testStore.submitApplication(a)]),application);
  await page.evaluate(a=>window.testStore.submitApplication(a),application);
  assert.equal(calls.filter(c=>c.path==='/admissions/applications'&&c.method==='POST').length,1);
@@ -48,8 +59,13 @@ try{
  assert.equal(await page.evaluate(()=>window.testStore.studentFees[0].billedAmount),123.45);
  await page.reload();await page.waitForFunction(()=>window.testStore?.studentFees[0]?.billedAmount===123.45&&!window.testStore.isRefreshingBackend);
  assert.equal(await page.evaluate(()=>window.testStore.onboardedStudents.length),1);
- await page.evaluate(()=>window.testStore.onboardStudent({fullName:'New learner',dob:'2015-01-01',level:'Basic 7'}));
+ await page.evaluate(()=>window.testStore.onboardStudent({fullName:'New learner',dob:'2015-01-01',level:'Basic 7',classSection:'Basic 7A'}));
  const onboard=calls.find(c=>c.path==='/students/onboard');assert.equal(onboard.body.initialBilledAmount,0);assert.equal(onboard.body.initial_billed_amount,0);
+ assert.equal(enrolments.size,2);
+ assert.equal(enrolments.get(studentId).class_section,'Basic 7B');
+ assert.equal(onboard.body.academicYear,'2026/2027');
+ assert.equal(onboard.body.term,'Term 1');
+ assert.equal(enrolments.get('33333333-3333-4333-8333-333333333333').class_section,'Basic 7A');
  assert.deepEqual(errors,[]);
  console.log('PASS: one application, one enrollment/student with email, zero preset charges, exact UUID billing, unchanged posted amount after replay/reload, failed bill preserves balances.');
 }finally{await browser.close();}

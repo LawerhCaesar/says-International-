@@ -44,8 +44,8 @@ export default function BulkStudentUpload({ onComplete }) {
       const fullName = row[0] || '';
       const dob = row[1] || '2014-01-01';
       const gender = row[2] || 'Male';
-      const level = row[3] || 'Primary 4';
-      const classSection = row[4] || 'A';
+      const level = row[3] || '';
+      const classSection = row[4] || '';
       const guardianName = row[5] || 'Guardian';
       const guardianPhone = row[6] || '';
       const guardianEmail = row[7] || 'parent@remaljcarewell.edu.gh';
@@ -64,7 +64,7 @@ export default function BulkStudentUpload({ onComplete }) {
         guardianEmail,
         homeAddress,
         rfidCardCode,
-        isValid: Boolean(fullName && level && guardianName)
+        isValid: Boolean(fullName && level && classSection && guardianName)
       });
     }
 

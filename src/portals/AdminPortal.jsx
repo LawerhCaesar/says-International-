@@ -651,7 +651,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
     });
 
     setActiveNav('Dashboard');
-    setSuccessMsg('Student onboarded successfully! Student ID, school email, and fee account initialized.');
+    setSuccessMsg('Student saved and term enrolment confirmed.');
     setTimeout(() => setSuccessMsg(''), 5000);
   };
 
@@ -2104,7 +2104,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                       await submitApplication(newForm);
                       setIsCreatingApp(false);
                       setActiveNav('Student Roster');
-                      setSuccessMsg('You successfully submitted the application form.');
+                      setSuccessMsg('Application saved and term enrolment confirmed.');
                       setTimeout(() => setSuccessMsg(''), 5000);
                     }}
                   />

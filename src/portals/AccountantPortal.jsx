@@ -10103,7 +10103,7 @@ function renderSpecificContent(link, m, setM, students, portalStore = {}) {
     applications = [],
     onboardedStudents = [],
     updateStudentAdmission = () => {},
-    registerClassSemester = () => {},
+    registerClassSemester,
     semesterRegistrations = [],
     deleteSemesterRegistration = () => {},
     saveDefinedBill = () => {},
@@ -10623,21 +10623,21 @@ function renderSpecificContent(link, m, setM, students, portalStore = {}) {
 
   // 1ST TIMERS SEMESTER ENROLLMENT (First time registration - with Academic Year & Term)
   if (link === '1st Timers Semester Enrollment') {
-    const selectedStudent = (students || []).find(s => s.fullName === m.studentName) || students[0] || {};
-    const acadYear = m.academicYear || '2026/2027';
-    const acadTerm = m.term || 'Term 1';
+    const selectedStudent = (students || []).find(s => s.id === m.studentId) || students[0] || {};
+    const acadYear = m.academicYear || portalStore.academicSettings?.academicYear || '';
+    const acadTerm = m.term || portalStore.academicSettings?.academicTerm || '';
 
-    const handleConfirmFirstTimeRegistration = (e) => {
+    const handleConfirmFirstTimeRegistration = async (e) => {
       e?.preventDefault();
-      if (typeof registerClassSemester === 'function') {
-        registerClassSemester({
-          studentId: selectedStudent.studentId || selectedStudent.id,
+      try {
+        await registerClassSemester({
+          studentId: selectedStudent.id || selectedStudent.studentId,
           studentName: selectedStudent.fullName || m.studentName,
-          classLevel: selectedStudent.level || 'Grade 4',
+          classLevel: selectedStudent.level,
           academicYear: acadYear,
           term: acadTerm
         });
-      }
+      } catch (error) { alert(error.message); return; }
       alert(`✅ First-Time Semester Enrollment confirmed for ${selectedStudent.fullName || 'Student'} (${acadYear} · ${acadTerm})!`);
       setM(null);
     };
@@ -10646,8 +10646,8 @@ function renderSpecificContent(link, m, setM, students, portalStore = {}) {
       <form onSubmit={handleConfirmFirstTimeRegistration}>
         <div className="sims-form-group">
           <label>Select Student for First Time Registration</label>
-          <select value={m.studentName || selectedStudent.fullName} onChange={(e) => update('studentName', e.target.value)}>
-            {students.map((s) => <option key={s.id} value={s.fullName}>{s.fullName} ({s.studentId} - {s.level})</option>)}
+          <select value={selectedStudent.id} onChange={(e) => update('studentId', e.target.value)}>
+            {students.map((s) => <option key={s.id} value={s.id}>{s.fullName} ({s.studentId} - {s.level})</option>)}
           </select>
         </div>
 
@@ -10695,25 +10695,25 @@ function renderSpecificContent(link, m, setM, students, portalStore = {}) {
 
   // CONTINUING STUDENTS SEMESTER REGISTRATION (CLASS-BASED)
   if (link === 'Continuing Student Semester Registration') {
-    const selectedClass = m.targetClass || 'Primary 1';
-    const acadYear = m.academicYear || '2026/2027';
-    const acadTerm = m.term || 'Term 1';
+    const selectedClass = m.targetClass || 'Basic 1';
+    const acadYear = m.academicYear || portalStore.academicSettings?.academicYear || '';
+    const acadTerm = m.term || portalStore.academicSettings?.academicTerm || '';
 
     const classRoster = (students || []).filter(s =>
-      selectedClass === 'All Classes' || (s.level || '').toLowerCase().includes(selectedClass.toLowerCase())
+      selectedClass === 'All Classes' || s.level === selectedClass
     );
-    const rosterToDisplay = classRoster.length > 0 ? classRoster : students;
+    const rosterToDisplay = classRoster;
 
-    const handleConfirmClassRegistration = (e) => {
+    const handleConfirmClassRegistration = async (e) => {
       e?.preventDefault();
-      if (typeof registerClassSemester === 'function') {
-        registerClassSemester({
+      try {
+        const confirmed = await registerClassSemester({
           classLevel: selectedClass,
           academicYear: acadYear,
           term: acadTerm
         });
-      }
-      alert(`✅ Class-Based Semester Registration completed for ${selectedClass} (${rosterToDisplay.length} students registered for ${acadYear} · ${acadTerm})!`);
+        alert(`Term enrolment confirmed for ${confirmed} students in ${selectedClass} (${acadYear} · ${acadTerm}).`);
+      } catch (error) { alert(error.message); return; }
       setM(null);
     };
 
@@ -10727,7 +10727,7 @@ function renderSpecificContent(link, m, setM, students, portalStore = {}) {
           <div className="sims-form-group">
             <label>Select Target Class / Grade</label>
             <select value={selectedClass} onChange={(e) => update('targetClass', e.target.value)}>
-              <option>Creche</option><option>Nursery 1</option><option>Nursery 2</option><option>KG 1</option><option>KG 2</option>
+              <option>Creche</option><option>Nursery 1</option><option>Nursery 2</option><option>Kindergarten 1</option><option>Kindergarten 2</option>
               <option>Basic 1</option><option>Basic 2</option><option>Basic 3</option><option>Basic 4</option><option>Basic 5</option><option>Basic 6</option>
               <option>Basic 7</option><option>Basic 8</option><option>Basic 9</option>
               <option>All Classes</option>

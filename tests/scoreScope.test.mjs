@@ -57,3 +57,19 @@ test('only resubmitted pending exam marks can return to the approval queue', () 
     assert.equal(canApproveScore({...pending, ...change}), false);
   }
 });
+
+test('teacher entry respects server eligibility without changing the registered list', () => {
+  const row = { ...scope, studentId: learner.id, subjects: ['English', 'Math'], scoreEntrySubjects: ['Math', 'Science'] };
+  const options = () => scoreSubjects({ subjects: ['English', 'Math', 'Science'], examRegistrations: [row] },
+    { role: 'teacher' }, scope, learner);
+  assert.deepEqual(options(), ['Math']);
+  row.scoreEntrySubjects = [];
+  assert.deepEqual(options(), []);
+  delete row.scoreEntrySubjects;
+  row.scoreEntryStatus = 'teaching_assignment_required';
+  assert.deepEqual(options(), []);
+  delete row.scoreEntryStatus;
+  row.scoreEntryReady = false;
+  assert.deepEqual(options(), []);
+  assert.deepEqual(row.subjects, ['English', 'Math']);
+});

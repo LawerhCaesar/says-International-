@@ -1,7 +1,7 @@
 import { usePeriodRegistrations } from '../../data/usePeriodRegistrations';
 import { studentInAssignedClass } from '../../lib/teacherClassAssignments';
 import { examClasses } from '../../lib/examClasses';
-import { hasRegistration, findScoreEntry, isPublished, scoreSubjects, periodPlacement } from '../../lib/scoreScope';
+import { matchesRegistration, findScoreEntry, isPublished, scoreSubjects, periodPlacement } from '../../lib/scoreScope';
 import { canonicalSchoolClass } from '../../lib/classLabelMatch';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { displayGrade, proficiencyGrade, proficiencyRemark } from '../../lib/schoolGrading';
@@ -237,7 +237,15 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
 
   const scope = { requireRegistration, classLevel: cls, subClass, term, year };
   const subjects = scoreSubjects(registrations.scopeStore, getAuthUser() || {}, scope, selectedStudent);
-  const registered = studentKey && hasRegistration(registrations.rows, scope, selectedStudent);
+  const records = studentKey ? registrations.rows.filter(row => matchesRegistration(row, scope, selectedStudent)) : [];
+  const registeredNames = [...new Set(records.flatMap(row => row.subjects || []))];
+  const registered = registeredNames.length > 0;
+  const registrationHelp = {
+    teaching_assignment_required: 'Ask the Head Admin to assign your teaching subjects for this class.',
+    subject_catalog_required: 'Ask the Head Admin to match the registered subjects to the active catalogue.',
+    awaiting_enrollment_verification: 'Ask the Head Admin to verify this learner’s term enrolment.',
+    reconciliation_required: 'Ask the Head Admin to reconcile this exam registration with the term placement.',
+  }[records[0]?.scoreEntryStatus];
   const lookupError = registrations.error || store.syncErrors?.subjectsRes || store.syncErrors?.teachingAssignmentsRes
     || (store.showingCachedData && 'Reconnect to verify subject registrations.');
   const subject = subjects.find(name => name.toLowerCase() === requestedSubject.toLowerCase()) || subjects[0] || '';
@@ -535,10 +543,16 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
             </div>
           </div>
 
+          {registered && !registrations.loading && !lookupError && (
+            <p style={{padding: 10, marginBottom: 8, background: '#f0f9ff'}}>
+              <strong>Registered subjects</strong> · {registeredNames.join(', ')}
+              {subjects.length > 0 && subjects.length < registeredNames.length && ' · Only eligible subjects can be selected for marks.'}
+            </p>
+          )}
           {studentKey && !subject && !registrations.loading && !lookupError && (
             <p role="status" style={{background:'#fff7df',color:'#78420c',padding:12,marginBottom:12}}>
               <strong>Draft only.</strong> {registered
-                ? 'Ask the Head Admin to check the subject catalogue and your teaching assignment.'
+                ? registrationHelp || 'Ask the Head Admin to check the subject catalogue and your teaching assignment.'
                 : 'No subjects were returned for this learner and term. If already registered, ask the Head Admin to verify term enrolment, subclass and teacher assignments.'}
               {' '}Draft marks are lost on refresh or sign-out.
             </p>

@@ -1,3 +1,4 @@
+import { ensureTermEnrolment, enrolmentPeriod } from '../lib/termEnrolment';
 import { findScoreEntry, matchesScoreEntry, isPublished, canApproveScore, scoreSubjects, periodPlacement } from '../lib/scoreScope.js';
 import { classLabelMatches } from '../lib/classLabelMatch.js';
 import { savedBillItems } from '../lib/savedBillItems';
@@ -316,6 +317,8 @@ function applicationMatchesStudent(app, student) {
 function studentDraftFromApplication(app = {}) {
   const learnerName = applicationLearnerName(app);
   return {
+    academicYear: app.academicYear || app.academic_year,
+    academicTerm: app.academicTerm || app.term,
     fullName: learnerName,
     firstName: app.firstName || '',
     otherNames: app.otherNames || '',
@@ -323,7 +326,7 @@ function studentDraftFromApplication(app = {}) {
     dob: app.dob || app.dateOfBirth || '',
     gender: app.sex || app.gender || 'Not Specified',
     level: formatClassToBasic(app.level || app.applyingClass || 'Basic 1'),
-    classSection: app.classSection || app.subClass || app.officeFormAssigned || 'A',
+    classSection: app.classSection || app.subClass || app.officeFormAssigned || '',
     guardianName: blankGuardianText(app.fatherName) || blankGuardianText(app.motherName) || blankGuardianText(app.guardian) || blankGuardianText(app.guardianName),
     guardianEmail: (() => {
       const named = blankGuardianText(app.fatherName) || blankGuardianText(app.motherName) || blankGuardianText(app.guardian) || blankGuardianText(app.guardianName);
@@ -440,7 +443,7 @@ function buildAdmissionEnrollPayload(app = {}) {
   const dobRaw = String(app.dob || app.dateOfBirth || '').trim();
   const dob = /^\d{4}-\d{2}-\d{2}/.test(dobRaw) ? dobRaw.slice(0, 10) : null;
   const level = formatClassToBasic(app.level || app.applyingClass || '') || null;
-  const section = String(app.classSection || app.subClass || 'A').trim() || 'A';
+  const section = String(app.classSection || app.subClass || app.officeFormAssigned || '').trim();
   return {
     initial_billed_amount: 0,
     academic_year: app.academicYear || null,
@@ -1388,6 +1391,7 @@ function readData(enabled) {
 
 export function PortalDataProvider({ children, enabled = false }) {
   const ownerToken = useRef(getAuthToken());
+  const ownerScope = useRef(snapshotScope());
   const [data, rawSetData] = useState(() => readData(enabled));
   const mountedRef = useRef(true);
   const mutationEpochRef = useRef(0);
@@ -1404,7 +1408,7 @@ export function PortalDataProvider({ children, enabled = false }) {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
-  useEffect(() => { if (enabled && ownerToken.current === getAuthToken()) persistSnapshot(data); }, [data, enabled]);
+  useEffect(() => { if (enabled && ownerToken.current === getAuthToken() && ownerScope.current === snapshotScope()) persistSnapshot(data); }, [data, enabled]);
   const onboardLocksRef = useRef(new Map());
   const applicationSubmitLocksRef = useRef(new Map());
   const recentRosterIdsRef = useRef(new Set());
@@ -1997,7 +2001,7 @@ export function PortalDataProvider({ children, enabled = false }) {
           ...updates,
           backendConnected: successful > 0,
           syncErrors,
-          resourceStatus: Object.fromEntries(['studentsRes', 'appsRes', 'staffRes', 'feesRes'].map(key => [key, responses[key].status === 'rejected' ? 'error' : responses[key].value === null ? 'unavailable' : 'ready'])),
+          resourceStatus: Object.fromEntries(['studentsRes', 'appsRes', 'staffRes', 'feesRes', 'settingsRes'].map(key => [key, responses[key].status === 'rejected' ? 'error' : responses[key].value === null ? 'unavailable' : 'ready'])),
           lastSyncedAt: successful ? new Date().toISOString() : current.lastSyncedAt,
           isLoadingBackend: false, isRefreshingBackend: false, showingCachedData: false
         };
@@ -2206,7 +2210,29 @@ export function PortalDataProvider({ children, enabled = false }) {
     };
   }, [enabled, invalidateQueries]);
 
-  const performOnboardStudent = useCallback(async (student) => {
+  const confirmOnboarding = useCallback(async (saved, placement, period) => {
+    const student = unwrapApiStudent(saved);
+    const studentId = student?.id || saved?.studentUUID;
+    try {
+      if (!isBackendUuid(studentId)) throw new Error('Missing student UUID.');
+      if (ownerToken.current !== getAuthToken() || ownerScope.current !== snapshotScope())
+        throw new Error('Session changed. Refresh the roster.');
+      const registration = await ensureTermEnrolment(api, {
+        studentId,
+        classLevel: placement.level || student.level || student.class_level,
+        classSection: placement.classSection || student.classSection || student.class_section,
+        academicYear: period.academicYear, term: period.academicTerm,
+      }, saved?.term_enrolment);
+      mutationEpochRef.current += 1;
+      setData(current => ({ ...current, semesterRegistrations: [
+        registration, ...current.semesterRegistrations.filter(row => row.id !== registration.id),
+      ] }));
+    } catch (error) {
+      throw new Error(`Student saved. Term enrolment failed or could not be confirmed for ${period.academicYear}, ${period.academicTerm}. ${error.message} Check the roster before retrying. Do not create another student.`);
+    }
+  }, []);
+
+  const performOnboardStudent = useCallback(async (student, { editing = false } = {}) => {
     const fName = (student.firstName || '').trim();
     const oName = (student.otherNames || '').trim();
     const sName = (student.surname || '').trim();
@@ -2218,7 +2244,7 @@ export function PortalDataProvider({ children, enabled = false }) {
       ...student,
       fullName: fullComputed,
       level: formattedLevel,
-      classSection: student.classSection || student.officeFormAssigned || student.subClass || 'A',
+      classSection: student.classSection || student.officeFormAssigned || student.subClass || '',
       guardianName: blankGuardianText(student.guardianName) || blankGuardianText(student.guardian) || blankGuardianText(student.fatherName) || blankGuardianText(student.motherName) || '',
       guardianEmail: student.guardianEmail || student.email || student.fatherEmail || '',
       guardianPhone: student.guardianPhone || student.phone || student.fatherPhone || '',
@@ -2232,7 +2258,7 @@ export function PortalDataProvider({ children, enabled = false }) {
       gender: student.gender || student.sex || 'Not Specified',
     };
 
-    const lockKey = studentIdentityKey(draft);
+    const lockKey = JSON.stringify([studentIdentityKey(draft),draft.academicYear,draft.academicTerm || draft.term,draft.level,draft.classSection]);
     const existingLock = onboardLocksRef.current.get(lockKey);
     if (existingLock) return existingLock;
 
@@ -2244,6 +2270,18 @@ export function PortalDataProvider({ children, enabled = false }) {
         const remote = extractStudentList(await api.getStudents()).map(s => mapStudentFromApi(s));
         existing = findStudentForUpsert(remote, draft);
       }
+      const enrolling = !editing || !existing;
+      // A name match alone must never enrol or move another learner.
+      if (existing && enrolling && !(draft.applicationId && existing.applicationId === draft.applicationId)
+          && !(isBackendUuid(student.id) && student.id === existing.id)
+          && !(draft.studentId && draft.studentId === existing.studentId)) {
+        throw new Error('Onboarding failed. A possible matching student exists. Check the student ID in the roster before continuing.');
+      }
+      const period = enrolling ? await enrolmentPeriod(api, draft) : null;
+      if (enrolling && !draft.classSection) draft.classSection = existing?.classSection || '';
+      if (enrolling && (!draft.classSection || !(student.level || student.applyingClass || existing?.level)))
+        throw new Error('Onboarding failed. Select a class and subclass before saving.');
+      if (enrolling && !student.level && !student.applyingClass) draft.level = existing.level;
       // Admission creates the student; explicit bill posting creates charges.
       const billed = 0;
       const payload = {
@@ -2266,7 +2304,7 @@ export function PortalDataProvider({ children, enabled = false }) {
         home_address: draft.homeAddress,
         initialBilledAmount: billed,
         initial_billed_amount: billed,
-        term: 'Term 1 · 2026',
+        ...(period && {academicYear: period.academicYear, term: period.academicTerm}),
         rfidCardCode: draft.rfidCardCode,
         rfid_card_code: draft.rfidCardCode,
         fatherName: draft.fatherName,
@@ -2285,31 +2323,18 @@ export function PortalDataProvider({ children, enabled = false }) {
       const existingBackendId = existing?.id && !isSyntheticLocalId(existing.id) ? existing.id : null;
       try {
         if (existingBackendId) {
-          const { initialBilledAmount, initial_billed_amount, ...studentUpdate } = payload;
+          const { initialBilledAmount, initial_billed_amount, academicYear, term, ...studentUpdate } = payload;
           createdFromApi = await api.updateStudent(existingBackendId, studentUpdate);
         } else if (draft.applicationId) {
           // An application has one enrollment endpoint; never create a second
           // standalone student/account for the same application.
-          createdFromApi = await api.enrollApplication(draft.applicationId, buildAdmissionEnrollPayload({ ...student, ...draft }));
+          createdFromApi = await api.enrollApplication(draft.applicationId, buildAdmissionEnrollPayload({ ...student, ...draft, ...period }));
         } else {
           createdFromApi = await api.onboardStudent(payload);
         }
       } catch (e) {
-        const msg = String(e?.message || e || '');
-        if (/409|already|exists|duplicate/i.test(msg)) {
-          try {
-            const all = await api.getStudents();
-            const list = extractStudentList(all).map((s) => mapStudentFromApi(s));
-            createdFromApi = findStudentForUpsert(list, draft) || findMatchingStudent(list, draft);
-          } catch (lookupErr) {
-            throw new Error(failedDatabaseAction('Saving this student', lookupErr));
-          }
-          if (!createdFromApi?.id) {
-            throw new Error(failedDatabaseAction('Saving this student', 'no UUID'));
-          }
-        } else {
-          throw new Error(failedDatabaseAction('Saving this student', e));
-        }
+        // A conflict can also be a cancelled or inconsistent term placement.
+        throw new Error(failedDatabaseAction('Saving this student', e));
       }
 
       const apiStudent = unwrapApiStudent(createdFromApi);
@@ -2344,6 +2369,7 @@ export function PortalDataProvider({ children, enabled = false }) {
       setData((current) => applyCanonicalStudentToState(current, canonical));
       mutationEpochRef.current += 1;
       await invalidateQueries(['admissions']);
+      if (enrolling) await confirmOnboarding(createdFromApi, draft, period);
       return canonical;
     })();
 
@@ -2353,7 +2379,7 @@ export function PortalDataProvider({ children, enabled = false }) {
     } finally {
       onboardLocksRef.current.delete(lockKey);
     }
-  }, [invalidateQueries]);
+  }, [invalidateQueries, confirmOnboarding]);
 
   const rosterDbSyncRef = useRef(false);
   const syncApplicationsToStudentDatabase = useCallback(async () => {
@@ -2722,9 +2748,10 @@ export function PortalDataProvider({ children, enabled = false }) {
         || enteredGuardian(application.guardian);
       const contactEmail = enteredGuardian(application.fatherEmail) || enteredGuardian(application.motherEmail);
       const contactPhone = resolveGuardianPhone(application) || '';
+      if (!(application.applyingClass || application.level) || !(application.classSection || application.subClass || application.officeFormAssigned))
+        throw new Error('Application failed. Choose the class and subclass before onboarding.');
       const applyingLevel = formatClassToBasic(application.applyingClass || application.level || 'Basic 1');
-      const academicYear = application.academicYear || '2025/2026';
-      const academicTerm = application.academicTerm || application.term || 'Term 1';
+      const { academicYear, academicTerm } = await enrolmentPeriod(api, application);
       const candidate = {
         ...application,
         learner: learnerName,
@@ -2833,12 +2860,6 @@ export function PortalDataProvider({ children, enabled = false }) {
           id: resolvedId,
           rfidCardCode: application.rfidCardCode || existingMatch?.rfidCardCode || '',
         }),
-        id: findStudentForUpsert(dataRef.current.onboardedStudents || [], {
-          fullName: learnerName,
-          studentId: application.officeStudentID || application.studentId,
-          applicationId: resolvedId,
-          previousName: existingMatch?.learner || existingMatch?.fullName || learnerName,
-        })?.id,
         applicationId: resolvedId,
         previousName: existingMatch?.learner || existingMatch?.fullName || learnerName,
       });
@@ -2860,11 +2881,15 @@ export function PortalDataProvider({ children, enabled = false }) {
       writeLocksRef.current.add(lock);
       mutationEpochRef.current += 1;
       try {
-        const saved = status === 'Enrolled'
-          ? await api.enrollApplication(persistId, buildAdmissionEnrollPayload(app))
+        const period = status === 'Enrolled' ? await enrolmentPeriod(api, app) : null;
+        const placement = period && buildAdmissionEnrollPayload({ ...app, ...period });
+        if (period && !placement.class_section) throw new Error('Enrolment failed. Select a subclass first.');
+        const saved = period
+          ? await api.enrollApplication(persistId, placement)
           : await api.updateApplicationStatus(persistId, { status });
         mutationEpochRef.current += 1;
         await invalidateQueries(['admissions']);
+        if (period) await confirmOnboarding(saved, {level: placement.level, classSection: placement.class_section}, period);
         return saved;
       } finally { writeLocksRef.current.delete(lock); }
     },
@@ -3065,7 +3090,7 @@ export function PortalDataProvider({ children, enabled = false }) {
         studentId: matchedStudent?.studentId || studentPatch.studentId,
         applicationId: persistId || id,
         previousName,
-      });
+      }, { editing: true });
       void invalidateQueries(['admissions']);
     },
     updateApplicationOfficeUse: async (id, officeData) => {
@@ -3170,8 +3195,14 @@ export function PortalDataProvider({ children, enabled = false }) {
     onboardStudentsBulk: async (studentsArray) => {
       if (!Array.isArray(studentsArray) || studentsArray.length === 0) return [];
       const onboardedResults = [];
+      if (studentsArray.some(s => !(s.level || s.applyingClass) || !(s.classSection || s.subClass)))
+        throw new Error('Every learner needs a class and subclass before importing.');
+      const current = await enrolmentPeriod(api);
       for (const student of studentsArray) {
-        const created = await performOnboardStudent(student);
+        const created = await performOnboardStudent({ ...student,
+          academicYear: student.academicYear || current.academicYear,
+          academicTerm: student.academicTerm || student.term || current.academicTerm });
+
         if (created) onboardedResults.push(created);
       }
       return onboardedResults;
@@ -3413,55 +3444,19 @@ export function PortalDataProvider({ children, enabled = false }) {
       }));
     },
     // Semester Registration Methods
-    registerClassSemester: async ({ classLevel, academicYear, term, studentId, studentName }) => {
-      try {
-        if (studentId && studentName) {
-          await api.createSemesterRegistration({ studentId, studentName, classLevel, academicYear, term });
-        }
-      } catch (e) {
-        console.warn('Backend semester reg fallback:', e);
+    registerClassSemester: async ({ classLevel, academicYear, term, studentId }) => {
+      requireLiveDatabase('Saving term enrolment');
+      const roster = dataRef.current.onboardedStudents || [];
+      const targets = roster.filter(s => s.status === 'Active' && (studentId
+        ? s.id === studentId || s.studentId === studentId
+        : classLevel === 'All Classes' || s.level === classLevel));
+      if (!targets.length || (studentId && targets.length !== 1)) throw new Error('Select a saved learner or class.');
+      const period = await enrolmentPeriod(api, {academicYear, term});
+      for (const student of targets) {
+        const studentId = requireBackendUuid(student.studentUuid || student.id, 'Saving term enrolment');
+        await confirmOnboarding({student:{id:studentId}}, student, period);
       }
-      setData((current) => {
-        const existingRegs = current.semesterRegistrations || [];
-        let newEntries = [];
-
-        if (studentId && studentName) {
-          // Individual Registration
-          newEntries.push({
-            id: `reg-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-            studentId,
-            studentName,
-            classLevel: classLevel || 'All Classes',
-            academicYear: academicYear || '2026/2027',
-            term: term || 'Term 1',
-            status: 'Registered',
-            registeredAt: new Date().toISOString().split('T')[0]
-          });
-        } else if (classLevel) {
-          // Class-based Bulk Registration
-          const targetStudents = (current.onboardedStudents || []).filter(s =>
-            classLevel === 'All Classes' || (s.level || '').toLowerCase().includes(classLevel.toLowerCase())
-          );
-          const listToUse = targetStudents.length > 0 ? targetStudents : current.onboardedStudents || [];
-          listToUse.forEach(s => {
-            newEntries.push({
-              id: `reg-${Date.now()}-${s.id || s.studentId}`,
-              studentId: s.studentId || s.id,
-              studentName: s.fullName || s.name,
-              classLevel: s.level || classLevel,
-              academicYear: academicYear || '2026/2027',
-              term: term || 'Term 1',
-              status: 'Registered',
-              registeredAt: new Date().toISOString().split('T')[0]
-            });
-          });
-        }
-
-        return {
-          ...current,
-          semesterRegistrations: [...newEntries, ...existingRegs]
-        };
-      });
+      return targets.length;
     },
     deleteSemesterRegistration: async (id) => {
       try {

@@ -31,9 +31,9 @@ export function SchoolLogoSVG({ size = 110 }) {
 
 export const getDefaultForm = () => ({
   // Header / Page 1
-  academicYear: '2025/2026',
-  academicTerm: 'Term 1',
-  term: 'Term 1',
+  academicYear: '',
+  academicTerm: '',
+  term: '',
   applyingClass: '',
   classSection: '',
   subClass: '',
@@ -196,8 +196,8 @@ export function normalizeApplicationForm(raw) {
       surname = parts.length > 1 ? parts[parts.length - 1] : '';
     }
   }
-  const academicYear = merged.academicYear || nested.academicYear || '2025/2026';
-  const academicTerm = merged.academicTerm || merged.term || nested.academicTerm || nested.term || 'Term 1';
+  const academicYear = merged.academicYear || merged.academic_year || '';
+  const academicTerm = merged.academicTerm || merged.academic_term || merged.term || '';
   const blankGuardian = (value) => {
     const text = String(value || '').trim();
     if (!text || /^(parent\s*\/?\s*guardian|parent|guardian|n\/a|na|—|-)$/i.test(text)) return '';
@@ -257,6 +257,10 @@ export default function OfficialApplicationForm({
   const portalData = usePortalData() || {};
   const { updateApplication, onboardedStudents = [] } = portalData;
 
+  const settings = portalData.academicSettings || {};
+  const ready = portalData.resourceStatus?.settingsRes === 'ready' && !portalData.showingCachedData;
+  const currentYear = ready ? settings.academicYear || settings.academic_year || '' : '';
+  const currentTerm = ready ? settings.academicTerm || settings.academic_term || '' : '';
   const [formData, setFormData] = useState(() => normalizeApplicationForm(initialData));
 
   const SUBCLASS_STORAGE_KEY = 'rcis_custom_subclasses_pool';
@@ -295,6 +299,12 @@ export default function OfficialApplicationForm({
       setFormData(getDefaultForm());
     }
   }, [initialData]);
+
+  useEffect(() => {
+    if (initialData || !currentYear || !currentTerm || (formData.academicYear && formData.academicTerm)) return;
+    setFormData(prev => ({ ...prev, academicYear: prev.academicYear || currentYear,
+      academicTerm: prev.academicTerm || currentTerm, term: prev.academicTerm || currentTerm }));
+  }, [initialData, currentYear, currentTerm, formData.academicYear, formData.academicTerm]);
 
   useEffect(() => {
     if (!displayedRfid) return;
@@ -378,6 +388,8 @@ export default function OfficialApplicationForm({
     setSubmitting(true);
     const normalized = normalizeApplicationForm(formData);
     try {
+      if (!normalized.academicYear || !normalized.academicTerm || !normalized.applyingClass || !normalized.classSection)
+        throw new Error('Submission failed. Select the academic year, term, class and subclass.');
       if (onSubmit) {
         await onSubmit(normalized);
       }
@@ -594,15 +606,13 @@ export default function OfficialApplicationForm({
                 <span className="form-line-label">ACADEMIC YEAR:</span>
                 <select
                   className="form-line-input"
-                  value={formData.academicYear || '2025/2026'}
+                  value={formData.academicYear || ''}
                   onChange={(e) => handleChange('academicYear', e.target.value)}
                   disabled={readOnly && !isAdmin}
                   style={{ cursor: 'pointer', background: 'transparent', fontWeight: 'bold' }}
                 >
-                  <option value="2024/2025">2024/2025</option>
-                  <option value="2025/2026">2025/2026</option>
-                  <option value="2026/2027">2026/2027</option>
-                  <option value="2027/2028">2027/2028</option>
+                  <option value="" disabled>Select academic year</option>
+                  {[...new Set(['2024/2025','2025/2026','2026/2027','2027/2028',currentYear,formData.academicYear].filter(Boolean))].sort().map(year => <option key={year}>{year}</option>)}
                 </select>
               </div>
 
@@ -610,7 +620,7 @@ export default function OfficialApplicationForm({
                 <span className="form-line-label">ACADEMIC TERM:</span>
                 <select
                   className="form-line-input"
-                  value={formData.academicTerm || formData.term || 'Term 1'}
+                  value={formData.academicTerm || formData.term || ''}
                   onChange={(e) => {
                     handleChange('academicTerm', e.target.value);
                     handleChange('term', e.target.value);
@@ -618,6 +628,7 @@ export default function OfficialApplicationForm({
                   disabled={readOnly && !isAdmin}
                   style={{ cursor: 'pointer', background: 'transparent', fontWeight: 'bold' }}
                 >
+                  <option value="" disabled>Select term</option>
                   <option value="Term 1">Term 1</option>
                   <option value="Term 2">Term 2</option>
                   <option value="Term 3">Term 3</option>

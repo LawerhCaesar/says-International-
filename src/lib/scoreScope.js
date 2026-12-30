@@ -41,7 +41,7 @@ export function canApproveScore(row) {
     && row.hasExamScore === true && !row.declineNote;
 }
 
-function matchesRegistration(row, scope, student) {
+export function matchesRegistration(row, scope, student) {
   if (!row.studentId || !row.classLevel || !periodMatches(row, scope)) return false;
   if (/^(cancelled|canceled|rejected|inactive|deleted|withdrawn)\b/i.test(text(row.status))) return false;
   if (student && !studentMatches(row, student)) return false;
@@ -75,7 +75,15 @@ export function scoreSubjects({subjects = [], teachingAssignments = [], examRegi
     return row.allocatedSubject ? [row.allocatedSubject] : row.subjects || [];
   }).map(text);
   const registrations = examRegistrations.filter(row => matchesRegistration(row, scope, student));
-  const registered = new Set(registrations.flatMap(row => row.subjects || []).map(text));
+  const registered = new Set(registrations.flatMap(row => {
+    const names = row.subjects || [];
+    if (!teacher) return names;
+    if (row.scoreEntryReady === false || (row.scoreEntryStatus && row.scoreEntryStatus !== 'ready')) return [];
+    if (row.scoreEntrySubjects === undefined) return names;
+    if (!Array.isArray(row.scoreEntrySubjects)) return [];
+    const eligible = row.scoreEntrySubjects.map(text);
+    return names.filter(name => eligible.includes(text(name)));
+  }).map(text));
   const restrict = own.some(row => row.allocatedSubject || row.subjects?.length);
   return subjects.filter(name => (!restrict || assigned.includes(text(name)))
     && ((!teacher && !registrations.length) || registered.has(text(name))));

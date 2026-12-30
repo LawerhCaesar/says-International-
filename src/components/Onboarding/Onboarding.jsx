@@ -26,7 +26,7 @@ function guardianDetailsFromApplication(item = {}) {
 }
 
 export function LearnerOnboarding() {
-  const { submitApplication, onboardStudent } = usePortalData();
+  const { submitApplication } = usePortalData();
   const [notice, setNotice] = useState('');
   const [onboardMode, setOnboardMode] = useState('single'); // 'single' | 'bulk'
 
@@ -52,27 +52,13 @@ export function LearnerOnboarding() {
       phone: contactPhone,
       level: formData.applyingClass || formData.level || 'Basic 1',
       applyingClass: formData.applyingClass || formData.level || 'Basic 1',
-      academicYear: formData.academicYear || '2025/2026',
-      academicTerm: formData.academicTerm || formData.term || 'Term 1',
-      term: formData.academicTerm || formData.term || 'Term 1',
-      classSection: formData.classSection || formData.subClass || 'A',
+      academicYear: formData.academicYear,
+      academicTerm: formData.academicTerm || formData.term,
+      term: formData.academicTerm || formData.term,
+      classSection: formData.classSection || formData.subClass,
     };
 
-    await onboardStudent({
-      fullName: learnerName,
-      firstName: formData.firstName,
-      otherNames,
-      surname: formData.surname,
-      dob: formData.dob,
-      gender: formData.sex || formData.gender,
-      level: applicationRecord.level,
-      classSection: applicationRecord.classSection,
-      guardianName,
-      guardianEmail: contactEmail,
-      guardianPhone: contactPhone,
-      homeAddress: formData.residentialAddress || formData.homeAddress,
-      rfidCardCode: formData.rfidCardCode || '',
-    });
+    // Application submission already enrols the learner through the linked admission.
     await submitApplication(applicationRecord);
   };
 
