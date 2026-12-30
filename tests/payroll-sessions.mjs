@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser=await chromium.launch({executablePath:process.env.CHROME_EXECUTABLE});
 const output=process.env.REPORT_OUTPUT || '/tmp';
-const url='http://127.0.0.1:5179/';
+const url='http://127.0.0.1:' + (process.env.PAYROLL_TEST_PORT || 5179) + '/';
 async function session(role) {
   const page=await browser.newPage({viewport:{width:1440,height:1000}});
   page.setDefaultTimeout(12000);
@@ -48,7 +48,7 @@ try {
   const accountant=await session('accountant');
   const admin=await session('head_admin');
   for(const p of [accountant,admin]){
-    await click(p,'Prepare & review');
+    await click(p,'Approval');
     await p.getByText('Eligible staff have changed since submission. A Head Admin must return this run for correction.').waitFor();
     assert.equal(await p.locator('.pr-scroll tbody tr').count(),105);
     assert.equal(await p.getByRole('button',{name:'Approve payroll'}).count(),0);

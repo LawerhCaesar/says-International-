@@ -38,8 +38,9 @@ const tabs = {
   overview: 'Overview',
   setup: 'Salary setup',
   run: 'Prepare & review',
+  approval: 'Approval',
   payment: 'Disbursements',
-  slips: 'Payslips',
+  slips: 'Employee payslips',
   report: 'Monthly report',
   annual: 'Annual report',
   history: 'History',
@@ -48,6 +49,7 @@ const icons = {
   overview: LayoutGrid,
   setup: Users,
   run: FileCheck2,
+  approval: CircleCheck,
   payment: Banknote,
   slips: ReceiptText,
   report: FileText,
@@ -208,7 +210,7 @@ function ChooseStaff({ rows, value, onChange }) {
         {rows.map((s) => (
           <option key={s.staff_id} value={s.staff_id}>
             {s.name} · {s.staff_code}
-            {s.profile === null ? ' · Needs setup' : ''}
+            {s.profile === null ? ' · Salary not set' : ''}
           </option>
         ))}
       </select>
@@ -398,11 +400,11 @@ function Overview({ run, eligible, missing, period, navigate }) {
     missing.length && !released.includes(status) && status !== 'submitted'
       ? 0
       : { open: 1, returned: 1, draft: 1, submitted: 2, approved: 3, partially_paid: 3, paid: 4 }[status];
-  const target = ['setup', 'run', 'run', 'payment', 'report'][step];
+  const target = ['setup', 'run', 'approval', 'payment', 'report'][step];
   const action = [
     'Set up salaries',
     run ? 'Review draft' : 'Prepare payroll',
-    'Review payroll',
+    'View approval',
     'View disbursements',
     'View monthly report',
   ][step];
@@ -520,7 +522,7 @@ function Overview({ run, eligible, missing, period, navigate }) {
                         : labels[status]
                     : r.profile
                       ? 'Ready'
-                      : 'Needs setup';
+                      : 'Salary not set';
                   return (
                     <tr key={r.staff_id}>
                       <th>
@@ -605,13 +607,23 @@ function Panel({ data, view, period, role, save, navigate, reviewRequired }) {
     if (!can('profile')) return <p>This month is locked. Select an open month to change salary terms.</p>;
     return (
       <>
+        {missing.length ? (
+          <p>Salary not set means there is no salary profile for this month. Select an employee and save their salary and payment method. Remaining profiles: {missing.length}.</p>
+        ) : (
+          <button className="pr-primary" onClick={() => navigate('run')}>Continue to prepare &amp; review <ArrowRight size={16} /></button>
+        )}
         {select(eligible)}
         {person && <Salary key={employee} person={person} period={period} save={save} />}
       </>
     );
   }
   if (view === 'overview') return <Overview {...{ run, eligible, missing, period, navigate }} />;
-  if (view === 'run')
+  if (view === 'approval' && status !== 'submitted')
+    return released.includes(status)
+      ? <button onClick={() => navigate('payment')}>Payroll approved · View disbursements</button>
+      : <><p>No payroll is awaiting approval for this month.</p>
+          <button onClick={() => navigate('run')}>Go to prepare &amp; review</button></>;
+  if (view === 'run' || view === 'approval')
     return (
       <>
         <h2>
@@ -636,7 +648,11 @@ function Panel({ data, view, period, role, save, navigate, reviewRequired }) {
             Submit for approval
           </button>
         )}
-        {can('return') && (
+        {view === 'run' && status === 'submitted' && (
+          <button className="pr-primary" onClick={() => navigate('approval')}>View approval</button>
+        )}
+        {view === 'approval' && !can('return') && <p>Waiting for a Head Admin to approve or return this payroll.</p>}
+        {view === 'approval' && can('return') && (
           <div className="pr-decisions">
             {can('approve') && <form
               onSubmit={(e) => {
@@ -668,7 +684,15 @@ function Panel({ data, view, period, role, save, navigate, reviewRequired }) {
       </>
     );
   if (!released.includes(status)) return <p>Payroll must be approved for this month first.</p>;
-  if (view === 'payment') return <Payments rows={rows} save={save} />;
+  if (view === 'payment') return (
+    <>
+      <h2>{monthTitle(period)} · {labels[status]}</h2>
+      <Payments rows={rows} save={save} />
+      {rows.some(row => row.payment) && (
+        <button onClick={() => navigate('slips')}>View employee payslips</button>
+      )}
+    </>
+  );
   if (view === 'report')
     return (
       <Printable>
@@ -774,6 +798,8 @@ function Workspace({ role, self, initial }) {
     try {
       await writePayroll(data, action, payload);
       setData(null);
+      const next = { submit: 'approval', approve: 'payment', return: 'run' }[action];
+      if (next) setView(next);
       setNotice('Changes saved.');
       setRefresh((n) => n + 1);
     } catch (e) {

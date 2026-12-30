@@ -2066,7 +2066,7 @@ export const api = {
       || userData.teacherDesignation === 'class_teacher'
       || userData.teacher_designation === 'class_teacher';
     const role = isClassTeacher ? 'teacher' : uiRole;
-    const mainClass = isClassTeacher
+    const mainClass = ['teacher', 'subject_teacher', 'preschool_teacher'].includes(role)
       ? String(userData.mainClass || userData.main_class || '').trim() || undefined
       : undefined;
     const classAssigned = mainClass || userData.classLevel || userData.class_level || userData.assignedClass || userData.class_assigned || undefined;

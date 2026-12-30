@@ -59,6 +59,7 @@ try {
       workspace.version += 'policy';
       return route.fulfill({status:409,json:{detail:'Policy changed'}});
     }
+    workspace.history.push({action, actor:'Demo manager', at:new Date().toISOString()});
     workspace.version += 'x';
     if (action === 'profile') {
       assert.equal(body.basic, 330000);
@@ -92,7 +93,7 @@ try {
     return route.fulfill({ json: { action, period: workspace.period, version: workspace.version } });
   });
   const open = async (view, role, restore = true) => {
-    await page.goto('http://127.0.0.1:5179/tests/store-harness.html?view=' + view);
+    await page.goto('http://127.0.0.1:' + (process.env.PAYROLL_TEST_PORT || 5179) + '/tests/store-harness.html?view=' + view);
     await page.addStyleTag({ path: 'src/index.css' });
     await page.evaluate(({role,restore}) => {
       localStorage.setItem('says_admin_active_nav', 'Payroll Management');
@@ -128,6 +129,7 @@ try {
   assert.ok(requests.at(-1).endsWith('/' + previousYear + '-' + nextMonth));
   await year.selectOption(originalYear);
   await month.selectOption(originalMonth);
+  await text('Salary not set');
   await click('Set up salaries');
   await label('Employee').selectOption('staff-1');
   await label('Basic salary (GHS)').fill('3300');
@@ -138,13 +140,13 @@ try {
   await label('Reason for change').fill('Synthetic setup');
   await click('Save salary terms');
   await text('Changes saved.');
-  await click('Prepare & review');
+  await click('Continue to prepare & review');
   await click('Prepare draft');
   await click('Submit for approval');
   await page.getByText(/· Awaiting approval/).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Approve payroll' }).count(), 0);
   await open('payroll-admin', 'head_admin');
-  await click('Prepare & review');
+  await click('Approval');
   await page.getByLabel(/I reviewed/).check();
   await page.locator('.pr-workspace').screenshot({ path: output + '/payroll-review.png' });
   await click('Approve payroll');
@@ -153,12 +155,15 @@ try {
   await page.getByLabel(/I reviewed/).check();
   await click('Approve payroll');
   await page.getByText(/· Approved/).waitFor();
-  await click('Disbursements');
+  assert.equal(await page.getByRole('button',{name:'Disbursements',exact:true}).getAttribute('aria-pressed'),'true');
   await label('Employee').selectOption('staff-1');
   await label('Transaction or receipt reference').fill('SAMPLE-PAYMENT');
   await page.getByLabel(/I verified/).check();
   await click('Record payment');
   await page.getByText(/SAMPLE-PAYMENT/).waitFor();
+  await click('View employee payslips');
+  await label('Employee').selectOption('staff-1');
+  await page.locator('.pr-paper').getByText(/SAMPLE-PAYMENT/).waitFor();
   await click('Monthly report');
   await text(
     'Payroll register · ' +
@@ -173,6 +178,8 @@ try {
     .getByText(/Approved payroll ·/)
     .first()
     .waitFor();
+  await click('History');
+  await page.locator('.pr-workspace ol').getByText('payment',{exact:true}).waitFor();
   await click('Overview');
   await page.getByText(/· Paid/).waitFor();
   await page.locator('.pr-workspace').screenshot({ path: output + '/payroll-overview.png' });

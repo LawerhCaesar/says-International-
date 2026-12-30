@@ -12,7 +12,12 @@ import {
 } from 'lucide-react';
 import { usePortalData, directoryProfileFromUser } from '../../data/PortalStore';
 import { api, getAuthUser, getAuthToken, ensureDemoClassTeacherAccounts } from '../../services/api';
-import { ALL_SUB_CLASSES, CLASS_LEVELS } from '../../data/classStructure';
+
+function teacherOptions(options, role) {
+  return role === 'preschool_teacher'
+    ? options.filter(({ name }) => /pre[- ]?school|cr[eè]che|nursery|kg|kindergarten/i.test(name))
+    : options;
+}
 
 const ROLES = [
   { value: 'admin', label: 'Head Administrator', badgeColor: '#4a1d6e', bg: '#f3e8ff', desc: 'Full institutional control and administrative governance' },
@@ -153,11 +158,7 @@ function mapBackendUser(item) {
 }
 
 export default function UserAccessControl({ adminRole = 'head_admin' }) {
-  const { addStaffMember, syncDirectoryUser, refreshBackendData, classLevels } = usePortalData();
-  const mainClassOptions = useMemo(() => {
-    const custom = (classLevels || []).filter((level) => level && !ALL_SUB_CLASSES.includes(level) && !CLASS_LEVELS.includes(level));
-    return [...new Set(['Pre-school', ...ALL_SUB_CLASSES, ...custom])];
-  }, [classLevels]);
+  const { addStaffMember, syncDirectoryUser, refreshBackendData } = usePortalData();
 
   const [activeTab, setActiveTab] = useState('users'); // 'users' | 'matrix' | 'audit'
   const [searchQuery, setSearchQuery] = useState('');
@@ -265,14 +266,15 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
     mustChangePassword: false,
   });
 
-  const creatingClassTeacher = isCreateModalOpen && createForm.role === 'class_teacher';
-  const [catalog, setCatalog] = useState([]);
+  const creatingTeacher = isCreateModalOpen && ['teacher','class_teacher','preschool_teacher'].includes(createForm.role);
+  const [activeCatalog, setCatalog] = useState([]);
+  const catalog = teacherOptions(activeCatalog, createForm.role);
   const [catalogError, setCatalogError] = useState('');
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogRetry, setCatalogRetry] = useState(0);
   const [creating, setCreating] = useState(false);
   useEffect(() => {
-    if (!creatingClassTeacher) return;
+    if (!creatingTeacher) return;
     let current = true;
     setCatalog([]);
     setCatalogError('');
@@ -283,7 +285,7 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
       if (current) setCatalogError('Could not verify active classes and subclasses.');
     }).finally(() => { if (current) setCatalogLoading(false); });
     return () => { current = false; };
-  }, [creatingClassTeacher, catalogRetry]);
+  }, [creatingTeacher, catalogRetry]);
   const sections = catalog.find(item => item.name === createForm.mainClass)?.sections || [];
   const selectionValid = validClassTeacherSelection(catalog, createForm.mainClass, createForm.subClass);
 
@@ -332,7 +334,7 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
     }
 
     const isClassTeacher = createForm.role === 'class_teacher';
-    if (['teacher','class_teacher','preschool_teacher'].includes(createForm.role) && !createForm.mainClass) {
+    if (creatingTeacher && !createForm.mainClass) {
       alert('Choose a class before creating a teacher.');
       return;
     }
@@ -344,7 +346,7 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
       createForm.role === 'admin' ? `ADM-2026-${String(users.length + 1).padStart(3, '0')}` : undefined
     );
     const classPasscode = isClassTeacher ? String(Math.floor(1000 + Math.random() * 9000)) : undefined;
-    const mainClass = ['teacher','class_teacher','preschool_teacher'].includes(createForm.role) ? createForm.mainClass : '';
+    const mainClass = creatingTeacher ? createForm.mainClass : '';
 
     const newUser = {
       id: `usr_${createForm.role}_${Date.now()}`,
@@ -357,7 +359,7 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
       staffId: autoStaffId,
       studentId: createForm.studentId.trim() || undefined,
       mainClass: mainClass || undefined,
-      subClass: isClassTeacher ? createForm.subClass || undefined : undefined,
+      subClass: creatingTeacher ? createForm.subClass || undefined : undefined,
       assignedClass: mainClass || undefined,
       classLevel: mainClass || undefined,
       password: finalPass,
@@ -369,7 +371,7 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
 
     setCreating(true);
     try {
-      if (isClassTeacher) {
+      if (creatingTeacher) {
         if (catalogLoading || !selectionValid) return;
         let latest;
         try {
@@ -381,7 +383,7 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
           return;
         }
         setCatalog(latest);
-        if (!validClassTeacherSelection(latest, mainClass, newUser.subClass)) {
+        if (!validClassTeacherSelection(teacherOptions(latest, createForm.role), mainClass, newUser.subClass)) {
           setCreateForm(prev => ({ ...prev, mainClass: '', subClass: '' }));
           setCatalogError('The class or subclass changed. Select an active assignment again.');
           return;
@@ -1286,12 +1288,12 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
 
               <div>
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
-                  Main Class {['teacher','class_teacher','preschool_teacher'].includes(createForm.role) ? '*' : ''}
+                  Main Class {creatingTeacher ? '*' : ''}
                 </label>
                 <select
                   aria-label="Main Class"
                   value={createForm.mainClass}
-                  disabled={creating || (creatingClassTeacher && (catalogLoading || !catalog.length)) || !['teacher','class_teacher','preschool_teacher'].includes(createForm.role)}
+                  disabled={creating || !creatingTeacher || catalogLoading || !catalog.length}
                   onChange={(e) => {
                     setCatalogError('');
                     setCreateForm(prev => ({ ...prev, mainClass: e.target.value, subClass: '' }));
@@ -1302,19 +1304,19 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
                     borderRadius: 'var(--radius-md)',
                     border: '1px solid var(--border-color)',
                     fontSize: 13,
-                    background: ['teacher','class_teacher','preschool_teacher'].includes(createForm.role) ? '#fff' : 'var(--bg-muted, #f1f5f9)',
-                    color: ['teacher','class_teacher','preschool_teacher'].includes(createForm.role) ? 'inherit' : '#94a3b8',
-                    cursor: ['teacher','class_teacher','preschool_teacher'].includes(createForm.role) ? 'pointer' : 'not-allowed',
+                    background: creatingTeacher ? '#fff' : 'var(--bg-muted, #f1f5f9)',
+                    color: creatingTeacher ? 'inherit' : '#94a3b8',
+                    cursor: creatingTeacher ? 'pointer' : 'not-allowed',
                   }}
                 >
                   <option value="">
-                    {['teacher','class_teacher','preschool_teacher'].includes(createForm.role) ? 'Select main class' : 'Select a teacher role first'}
+                    {creatingTeacher ? 'Select main class' : 'Select a teacher role first'}
                   </option>
-                  {['teacher','class_teacher','preschool_teacher'].includes(createForm.role) && (creatingClassTeacher ? catalog.map(item => item.name) : mainClassOptions).filter(level => createForm.role !== 'preschool_teacher' || /pre-school|creche|nursery|kg|kindergarten/i.test(level)).map((level) => (
-                    <option key={level} value={level}>{level}</option>
+                  {creatingTeacher && catalog.map(({ name }) => (
+                    <option key={name} value={name}>{name}</option>
                   ))}
                 </select>
-                {creatingClassTeacher && <>
+                {creatingTeacher && <>
                   {catalogLoading && <p role="status">Loading active classes…</p>}
                   {!catalogLoading && (catalogError || !catalog.length) && <p role="alert">
                     {catalogError || 'No active classes available in the school catalogue.'}{' '}
@@ -1414,7 +1416,7 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
                 </button>
                 <button
                   type="submit"
-                  disabled={creating || (creatingClassTeacher && (catalogLoading || !selectionValid))}
+                  disabled={creating || (creatingTeacher && (catalogLoading || !selectionValid))}
                   style={{ padding: '10px 22px', background: '#4a1d6e', color: '#fff', border: 'none', borderRadius: 'var(--radius-md)', fontWeight: 800, fontSize: 13, cursor: 'pointer' }}
                 >
                   Provision Account

@@ -608,7 +608,7 @@
   color: #402579;
   font-weight: 700;
 }
-@container payroll (max-width: 990px) {
+@container payroll (max-width: 1120px) {
   .pr-workspace nav button svg {
     display: none;
   }
@@ -620,7 +620,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@container payroll (max-width: 770px) {
+@container payroll (max-width: 850px) {
   .pr-workspace nav {
     display: none;
   }

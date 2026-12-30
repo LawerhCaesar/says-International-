@@ -62,7 +62,7 @@ const fixtures = {name:'local-payroll',configurePreviewServer(server) {
 }};
 const config={configFile:false,plugins:[fixtures],define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api/v1')},
   build:{outDir,rollupOptions:{input:resolve('tests/store-harness.html')}},
-  preview:{host:'127.0.0.1',port:5179,strictPort:true}};
+  preview:{host:'127.0.0.1',port:Number(process.env.PAYROLL_TEST_PORT || 5179),strictPort:true}};
 await build(config);
 const server=await preview(config);
 server.printUrls();
