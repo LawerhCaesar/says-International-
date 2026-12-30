@@ -1,3 +1,4 @@
+import { classTeacherCatalog } from '../lib/classTeacherCatalog.js';
 import { readAll } from '../lib/readAll.js';
 import { catalogNames } from '../lib/catalogNames.js';
 import { extractReportRemarks } from '../lib/terminalReportRemarks.js';
@@ -1149,6 +1150,7 @@ export const api = {
         teacher_name: teacherName,
         class_assigned: classAssigned,
         main_class: data.mainClass || data.main_class || classAssigned,
+        sub_class: data.subClass || data.sub_class || undefined,
         staff_id: staffId,
         passcode: data.passcode,
         phone,
@@ -2261,6 +2263,14 @@ export const api = {
         event_type: type || null,
       }),
     });
+  },
+
+  getClassTeacherCatalog: async () => {
+    const [classes, subclasses] = await Promise.all([
+      readAll(request, '/academic/catalog/classes', {}, ['classes', 'items', 'results']),
+      readAll(request, '/academic/catalog/subclasses', {}, ['subclasses', 'sub_classes', 'items', 'results']),
+    ]);
+    return classTeacherCatalog(classes, subclasses);
   },
 
   getCatalog: async (collection) => {

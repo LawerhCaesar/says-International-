@@ -1,3 +1,4 @@
+import { validClassTeacherSelection } from '../../lib/classTeacherCatalog';
 import SchoolPrintHeader from '../School/SchoolPrintHeader';
 import ViewportModal from '../Modal/ViewportModal';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
@@ -263,6 +264,28 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
     mustChangePassword: false,
   });
 
+  const creatingClassTeacher = isCreateModalOpen && createForm.role === 'class_teacher';
+  const [catalog, setCatalog] = useState([]);
+  const [catalogError, setCatalogError] = useState('');
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogRetry, setCatalogRetry] = useState(0);
+  const [creating, setCreating] = useState(false);
+  useEffect(() => {
+    if (!creatingClassTeacher) return;
+    let current = true;
+    setCatalog([]);
+    setCatalogError('');
+    setCatalogLoading(true);
+    api.getClassTeacherCatalog().then(options => {
+      if (current) setCatalog(options);
+    }).catch(() => {
+      if (current) setCatalogError('Could not verify active classes and subclasses.');
+    }).finally(() => { if (current) setCatalogLoading(false); });
+    return () => { current = false; };
+  }, [creatingClassTeacher, catalogRetry]);
+  const sections = catalog.find(item => item.name === createForm.mainClass)?.sections || [];
+  const selectionValid = validClassTeacherSelection(catalog, createForm.mainClass, createForm.subClass);
+
   // Reset Password Form State
   const [newPasswordInput, setNewPasswordInput] = useState('');
   const [requireResetNextLogin, setRequireResetNextLogin] = useState(false);
@@ -295,6 +318,7 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
 
   const handleCreateUser = async (e) => {
     e.preventDefault();
+    if (creating) return;
     if (!createForm.fullName.trim() || !createForm.email.trim()) {
       alert('Please fill out all required fields.');
       return;
@@ -332,6 +356,7 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
       staffId: autoStaffId,
       studentId: createForm.studentId.trim() || undefined,
       mainClass: mainClass || undefined,
+      subClass: isClassTeacher ? createForm.subClass || undefined : undefined,
       assignedClass: mainClass || undefined,
       classLevel: mainClass || undefined,
       password: finalPass,
@@ -341,7 +366,26 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
       mustChangePassword: createForm.mustChangePassword,
     };
 
+    setCreating(true);
     try {
+      if (isClassTeacher) {
+        if (catalogLoading || !selectionValid) return;
+        let latest;
+        try {
+          latest = await api.getClassTeacherCatalog();
+        } catch {
+          setCatalogError('Could not verify active classes and subclasses.');
+          setCatalog([]);
+          setCreateForm(prev => ({ ...prev, mainClass: '', subClass: '' }));
+          return;
+        }
+        setCatalog(latest);
+        if (!validClassTeacherSelection(latest, mainClass, newUser.subClass)) {
+          setCreateForm(prev => ({ ...prev, mainClass: '', subClass: '' }));
+          setCatalogError('The class or subclass changed. Select an active assignment again.');
+          return;
+        }
+      }
       const res = await api.createUserAccount({ ...newUser });
       const remote = res?.user || res?.data?.user || res?.data || res;
       const remoteId = remote?.id || remote?._id;
@@ -380,6 +424,7 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
             teacherName: newUser.fullName,
             classAssigned: newUser.mainClass || newUser.assignedClass || newUser.classLevel,
             mainClass: newUser.mainClass,
+            subClass: newUser.subClass,
             staffId: newUser.staffId,
             passcode: newUser.passcode,
             phone: newUser.phone,
@@ -398,6 +443,8 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
     } catch (err) {
       alert(`The database did not save this account: ${err?.message || 'request failed'}`);
       return;
+    } finally {
+      setCreating(false);
     }
 
     // Reset form
@@ -1231,7 +1278,7 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
                   onChange={(role) => setCreateForm(prev => ({
                     ...prev,
                     role,
-                    mainClass: ['teacher','class_teacher','preschool_teacher'].includes(role) ? prev.mainClass : '',
+                    mainClass: '', subClass: '',
                   }))}
                 />
               </div>
@@ -1241,9 +1288,13 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
                   Main Class {['teacher','class_teacher','preschool_teacher'].includes(createForm.role) ? '*' : ''}
                 </label>
                 <select
+                  aria-label="Main Class"
                   value={createForm.mainClass}
-                  disabled={!['teacher','class_teacher','preschool_teacher'].includes(createForm.role)}
-                  onChange={(e) => setCreateForm(prev => ({ ...prev, mainClass: e.target.value }))}
+                  disabled={creating || (creatingClassTeacher && (catalogLoading || !catalog.length)) || !['teacher','class_teacher','preschool_teacher'].includes(createForm.role)}
+                  onChange={(e) => {
+                    setCatalogError('');
+                    setCreateForm(prev => ({ ...prev, mainClass: e.target.value, subClass: '' }));
+                  }}
                   style={{
                     width: '100%',
                     padding: '9px 12px',
@@ -1258,10 +1309,26 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
                   <option value="">
                     {['teacher','class_teacher','preschool_teacher'].includes(createForm.role) ? 'Select main class' : 'Select a teacher role first'}
                   </option>
-                  {['teacher','class_teacher','preschool_teacher'].includes(createForm.role) && mainClassOptions.filter(level => createForm.role !== 'preschool_teacher' || /pre-school|creche|nursery|kg|kindergarten/i.test(level)).map((level) => (
+                  {['teacher','class_teacher','preschool_teacher'].includes(createForm.role) && (creatingClassTeacher ? catalog.map(item => item.name) : mainClassOptions).filter(level => createForm.role !== 'preschool_teacher' || /pre-school|creche|nursery|kg|kindergarten/i.test(level)).map((level) => (
                     <option key={level} value={level}>{level}</option>
                   ))}
                 </select>
+                {creatingClassTeacher && <>
+                  {catalogLoading && <p role="status">Loading active classes…</p>}
+                  {!catalogLoading && (catalogError || !catalog.length) && <p role="alert">
+                    {catalogError || 'No active classes available in the school catalogue.'}{' '}
+                    <button type="button" disabled={creating} onClick={() => setCatalogRetry(n => n + 1)}>Reload catalogue</button>
+                  </p>}
+                  {!!sections.length && <label style={{display:'grid',gap:6,marginTop:16,fontSize:12,fontWeight:700}}>
+                    Subclass *
+                    <select aria-label="Subclass" required disabled={creating} value={createForm.subClass || ''}
+                      onChange={e => setCreateForm(prev => ({...prev, subClass:e.target.value}))}
+                      style={{width:'100%',padding:'9px 12px',borderRadius:'var(--radius-md)',border:'1px solid var(--border-color)',fontSize:13}}>
+                      <option value="">Select subclass</option>
+                      {sections.map(name => <option key={name} value={name}>{name}</option>)}
+                    </select>
+                  </label>}
+                </>}
               </div>
 
               <div>
@@ -1346,6 +1413,7 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
                 </button>
                 <button
                   type="submit"
+                  disabled={creating || (creatingClassTeacher && (catalogLoading || !selectionValid))}
                   style={{ padding: '10px 22px', background: '#4a1d6e', color: '#fff', border: 'none', borderRadius: 'var(--radius-md)', fontWeight: 800, fontSize: 13, cursor: 'pointer' }}
                 >
                   Provision Account
