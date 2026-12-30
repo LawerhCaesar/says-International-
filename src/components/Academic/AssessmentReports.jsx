@@ -1,3 +1,5 @@
+import { loadReportAttendance, overallGrade, SubjectPerformance } from './TerminalReportDetails';
+import { reportAttendanceText } from '../../lib/reportAttendance';
 import { reportAccess } from '../../lib/reportLifecycle';
 import ReportDecision from './ReportDecision';
 import SubjectReports from './SubjectReports';
@@ -26,6 +28,7 @@ function TerminalReports({ title }) {
   const { onboardedStudents = [], academicSettings = {}, classLevels = [], subjects = [], results = [] } = usePortalData();
   const [scope, setScope] = useState({ academic_year:academicSettings.academicYear || '', term:academicSettings.academicTerm || '', class_level:'', student_id:'', subject:'' });
   const [report, setReport] = useState(null), [error,setError] = useState(''), [busy,setBusy] = useState(false);
+  const [attendanceError,setAttendanceError] = useState('');
   const lock = useRef(false);
   const user = getAuthUser();
   const canReview = reportAccess(user).reviewer;
@@ -47,16 +50,23 @@ function TerminalReports({ title }) {
   const classes = unique([...catalogNames(classLevels),...onboardedStudents.map(s=>s.level || s.classLevel),...results.map(r=>r.classLevel)]);
   const subjectOptions = unique([...catalogNames(subjects),...results.map(r=>r.subject)]);
   const students = onboardedStudents.filter(s=>!scope.class_level || reportClass(s.level || s.classLevel).level===reportClass(scope.class_level).level);
-  const change = (field,value) => { touched.current.add(field); setScope(s => ({...s,[field]:value,...(field==='class_level'?{student_id:''}:{})})); setReport(null); setError(''); };
+  const change = (field,value) => { touched.current.add(field); setScope(s => ({...s,[field]:value,...(field==='class_level'?{student_id:''}:{})})); setReport(null); setError(''); setAttendanceError(''); };
   const submit = async event => {
-    event.preventDefault();if(lock.current)return;lock.current=true;setBusy(true);setReport(null);setError('');
+    event.preventDefault();if(lock.current)return;lock.current=true;setBusy(true);setAttendanceError('');setReport(null);setError('');
     try {
       const response = type==='class'
         ? await loadClassTerminalReports({api,scope,students:onboardedStudents,settings:academicSettings})
         : await api.getAssessmentReport({...scope,report_type:type});
       const data=response.data || response;
       if (!Array.isArray(data.reports) || data.reports.some(item=>!item || !Array.isArray(item.rows))) throw new Error('The backend did not return assessment report rows.');
-      setReport(data);
+      let reports = data.reports;
+      try {
+        reports = await loadReportAttendance(reports, onboardedStudents, scope);
+      } catch (failure) {
+        if (failure.status === 401) throw failure;
+        setAttendanceError(`Report loaded, but attendance is unavailable: ${failure.message}`);
+      }
+      setReport({...data, reports});
     } catch(err) {setError(err.message);} finally {lock.current=false;setBusy(false);}
   };
   const content = report && (
@@ -78,6 +88,7 @@ function TerminalReports({ title }) {
       <div className="assessment-report-actions"><span>Only approved results appear on reports.</span><button className="assessment-preview-button" disabled={busy}><Search size={16}/>{busy?'Loading results…':'Preview report'}</button></div>
     </fieldset></form>
     {error && <p role="alert" className="assessment-report-error">{error}</p>}
+    {attendanceError && <p role="status" className="assessment-report-error">{attendanceError}</p>}
     {report ? <><div className="assessment-report-result-toolbar"><strong>{report.reports.length} report{report.reports.length===1?'':'s'} ready</strong><button disabled={!report.reports.length} onClick={printDocument}><Printer size={16}/> Print / Save PDF</button></div>{report.reports.length?content:<p className="assessment-report-empty">No approved assessments match this selection.</p>}{canReviewRemarks && report.reports.some(item=>item.student_id) && <TerminalReportRemarks key={remarkPeriod} reports={report.reports.filter(item=>item.student_id)} scope={scope} canReview onRecords={onRemarkRecords} />}{canReview && !scope.subject && <ReportDecision key={remarkPeriod} reports={report.reports.filter(item=>item.student_id)} scope={scope} reviewer />}<PrintDocument>{content}</PrintDocument></> : !error && <div className="assessment-report-placeholder"><BookOpen size={28}/><strong>Your report preview will appear here</strong><span>Select your filters above to get started.</span></div>}
   </div>;
 }
@@ -88,36 +99,45 @@ function TerminalSheet({ item, scope, title }) {
   const rows = item.rows;
   const summary = terminalSummary(item);
   const stats = [
-    ['Subjects', rows.length],
-    ['Total marks', summary.total_score],
+    ['No. of subjects', summary.subject_count],
+    ['Total score', summary.total_score],
     ['Highest score', summary.highest_score],
     ['Lowest score', summary.lowest_score],
-    ['Average', summary.average_score],
-    ['Overall grade', displayGrade(summary.grade, summary.average_score, summary.letter_grade)],
-  ].filter(([, value]) => value != null && value !== '');
+    ['Average score', summary.average_score],
+    ['Overall grade', overallGrade(summary)],
+  ];
   return (
     <section className="assessment-report-sheet" aria-label={title}>
       <div className="terminal-sheet-heading">
         <SchoolPrintHeader />
         <div className="terminal-sheet-title">
-          <h2>{title}</h2>
-          <span>{scope.academic_year} · {scope.term}</span>
+          <h2>{scope.subject ? title + ' · ' + scope.subject : 'OFFICIAL STUDENT END OF TERM REPORT'}</h2>
         </div>
         <dl className="terminal-sheet-learner">
           <div><dt>Student name</dt><dd>{item.student_name || '—'}</dd></div>
           <div><dt>Student ID</dt><dd>{item.student_code || item.student_id || '—'}</dd></div>
           <div><dt>Class</dt><dd>{item.sub_class || item.class_level || scope.class_level}</dd></div>
+          <div><dt>Academic year</dt><dd>{scope.academic_year}</dd></div>
+          <div><dt>Term</dt><dd>{scope.term}</dd></div>
+          <div><dt>Attendance</dt><dd>{reportAttendanceText(item)}</dd></div>
+          <div><dt>Next term begins</dt><dd>{displayMark(item.resumption_date)}</dd></div>
         </dl>
       </div>
+      {rows.length > 0 && !scope.subject && (
+        <dl className="terminal-sheet-stats">
+          {stats.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{displayMark(value)}</dd></div>)}
+        </dl>
+      )}
       <div className="terminal-sheet-scroll">
         <table className="terminal-sheet-marks" aria-label="Subject scores">
           <thead><tr>
-            {['Subject', 'Class score', 'Exam score', 'Total / 100', 'Grade', 'Remark'].map(label =>
+            {['Subject code', 'Subject', 'Class score', 'Exam score', 'Total / 100', 'Grade', 'Comments'].map(label =>
               <th key={label} scope="col">{label}</th>)}
           </tr></thead>
           <tbody>
             {rows.map((row, index) => (
               <tr key={index}>
+                <td>{displayMark(row.subject_code)}</td>
                 <th scope="row">{row.subject || '—'}</th>
                 <td>{displayMark(row.class_score)}</td>
                 <td>{displayMark(row.exam_score)}</td>
@@ -126,19 +146,15 @@ function TerminalSheet({ item, scope, title }) {
                 <td>{row.remark || '—'}</td>
               </tr>
             ))}
-            {!rows.length && <tr><td colSpan={6}>No approved scores for this period.</td></tr>}
+            {!rows.length && <tr><td colSpan={7}>No approved scores for this period.</td></tr>}
           </tbody>
         </table>
       </div>
-      {rows.length > 0 && stats.length > 1 && !scope.subject && (
-        <dl className="terminal-sheet-stats">
-          {stats.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-        </dl>
-      )}
       <div className="terminal-sheet-remarks">
         <div><h3>Class teacher’s remarks</h3><p>{item.teacher_comment || '—'}</p></div>
         <div><h3>Headteacher’s remarks</h3><p>{item.head_comment || '—'}</p></div>
       </div>
+      <SubjectPerformance rows={rows} />
     </section>
   );
 }

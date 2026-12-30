@@ -6,11 +6,13 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const browser = await chromium.launch({executablePath:process.env.CHROME_EXECUTABLE});
 const page = await browser.newPage({viewport:{width:1500,height:1100}});
 page.setDefaultTimeout(12000);
+const individual = process.env.TEST_INDIVIDUAL === '1';
 const report = {
+  resumption_date:'2027-01-12',attendance_present_days:17,attendance_total_days:20,
   student_id:'11111111-1111-4111-8111-111111111111',student_name:'Sample Learner',student_code:'TEST-001',
   class_level:'Kindergarten 2',sub_class:'Kindergarten 2B',academic_year:'2026/2027',term:'Term 1',
   summary:{grade:'A',average_score:82,total_score:82},
-  rows:[{subject:'Mathematics',class_score:40,exam_score:42,total:82,grade:'A',letter_grade:null,remark:'Excellent'}],
+  rows:[{subject_code:'MTH',subject:'Mathematics',class_score:40,exam_score:42,total:82,grade:'A',letter_grade:null,remark:'Excellent'}],
 };
 try {
   await page.route('**/api/**', async route => {
@@ -36,9 +38,16 @@ try {
   for (const title of ['Print Individual terminal report', 'Preview Subject Based Assessment Per Subject Per Term', 'Consolidated Subject Based Assessment']) {
     assert.equal(await page.getByText(title, {exact:false}).count(), 1);
   }
-  await classReport.click();
+  if (individual) await page.getByText(/Print Individual terminal report/i).click();
+  else await classReport.click();
   await page.getByLabel('Class level',{exact:true}).selectOption({label:report.class_level});
+  if (individual) await page.getByLabel('Student',{exact:true}).selectOption({label:report.student_name});
   await page.getByRole('button',{name:'Preview report',exact:true}).click();
+  const paper=page.locator('.assessment-report-dialog .assessment-report-sheet');
+  await paper.waitFor();
+  const preview=await paper.textContent();
+  for(const value of ['17 / 20 days','2027-01-12','MTH','Kindergarten 2B']) assert.ok(preview.includes(value),value);
+  assert.equal(await paper.locator('.class-report-bar b').innerText(),'82');
   await page.getByRole('button',{name:'Preview full report'}).click();
   for(const selector of ['.assessment-report-dialog .terminal-sheet-marks','.report-decision']) {
     const row=page.locator(selector).getByRole('row').filter({hasText:'Mathematics'});
@@ -50,8 +59,9 @@ try {
   await page.emulateMedia({media:'print'});
   assert.equal(await page.locator('#root').isVisible(),false);
   assert.equal(await page.locator('.assessment-report-sheet:visible').count(),1);
+  assert.equal(await page.locator('.assessment-report-sheet:visible').textContent(),preview);
   await page.evaluate(()=>document.fonts.ready);
-  const path=join(process.env.REPORT_OUTPUT || tmpdir(),'year-group-preview.pdf');
+  const path=join(process.env.REPORT_OUTPUT || tmpdir(),individual?'individual-preview.pdf':'year-group-preview.pdf');
   const pdf=await page.pdf({path,format:'A4',printBackground:true});
   assert.equal(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)?.length,1);
   console.log('PASS: saved A in both previews and one report page',path);

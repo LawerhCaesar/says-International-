@@ -109,3 +109,10 @@ export function periodPlacement(student, registrations, scope) {
     throw new Error('Conflicting period registrations. Ask the administrator to verify enrolment.');
   return { level: [...levels][0], section: [...sections][0] };
 }
+
+// Bind a selection to the submission the reviewer saw, not just its reusable row ID.
+export function scoreReviewKey(row) {
+  return JSON.stringify([row.backendId || row.id, row.studentId, row.subject, row.year, row.term,
+    row.classLevel, row.subClass, row.classScore, row.examScoreConverted, row.score, row.grade,
+    row.updatedAt, row.decisionRevision]);
+}

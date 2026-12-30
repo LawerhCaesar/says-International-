@@ -1,7 +1,6 @@
 import ReportDecision from './ReportDecision';
-import { reportAttendanceText, withReportAttendance } from '../../lib/reportAttendance';
-import { attendanceRows } from '../../lib/attendanceRecords';
-import { terminalReportScope } from '../../lib/terminalReportRecords';
+import { reportAttendanceText } from '../../lib/reportAttendance';
+import { loadReportAttendance, overallGrade, SubjectPerformance } from './TerminalReportDetails';
 import TerminalReportRemarks from './TerminalReportRemarks';
 import { mergeApprovedRemarks } from '../../lib/terminalReportRemarks';
 import { displayGrade } from '../../lib/schoolGrading';
@@ -31,14 +30,12 @@ function ReportPaper({ report, scope }) {
       <span><b>Next term begins:</b> {shown(report.resumption_date)}</span>
     </div>
     <table><thead><tr>{['No. of subjects','Total score','Highest score','Lowest score','Average score','Grade'].map(x=><th key={x}>{x}</th>)}</tr></thead>
-      <tbody><tr>{['subject_count','total_score','highest_score','lowest_score','average_score','grade'].map(x=><td key={x}>{x === 'grade' ? [displayGrade(summary.grade, summary.average_score, summary.letter_grade), summary.grade_remark].filter(Boolean).join(' – ') : shown(summary[x])}</td>)}</tr></tbody></table>
+      <tbody><tr>{['subject_count','total_score','highest_score','lowest_score','average_score','grade'].map(x=><td key={x}>{x === 'grade' ? overallGrade(summary) : shown(summary[x])}</td>)}</tr></tbody></table>
     <table><thead><tr>{['Subject code','Subject','Class score','Exam score','Total / 100','Grade','Comments'].map(x=><th key={x}>{x}</th>)}</tr></thead>
       <tbody>{report.rows.map((row,i)=><tr key={row.subject_code || `${row.subject}-${i}`}><td>{shown(row.subject_code)}</td><td>{shown(row.subject)}</td><td>{shown(row.class_score)}</td><td>{shown(row.exam_score)}</td><td>{shown(row.total)}</td><td>{displayGrade(row.grade, row.total, row.letter_grade)}</td><td>{shown(row.remark)}</td></tr>)}</tbody></table>
     {!report.rows.length && <p>No approved subject scores for this period.</p>}
     <div className="class-report-comments"><section><b>Class teacher's remarks</b><p>{shown(report.teacher_comment)}</p></section><section><b>Headteacher's remarks</b><p>{shown(report.head_comment)}</p></section></div>
-    <div className="class-report-chart" aria-label="Subject performance out of 100">
-      {report.rows.filter(row=>row.total != null && row.total !== '' && Number.isFinite(Number(row.total)) && Number(row.total)>=0 && Number(row.total)<=100).map((row,i)=><div className="class-report-bar" key={i}><span>{row.subject}</span><div><i style={{width:`${Number(row.total)}%`}} /></div><b>{row.total}</b></div>)}
-    </div>
+    <SubjectPerformance rows={report.rows} />
   </article>;
 }
 
@@ -72,13 +69,9 @@ export default function ClassTeacherReports({ classes = [], students = [] }) {
     try {
       const response = await loadClassTerminalReports({api, scope, students, settings:academicSettings});
       let saved=validateTerminalReports(response.data || response);
-      if(saved.some(report=>reportAttendanceText(report)==='—')) {
-        try {
-          const filter=terminalReportScope(scope);
-          const history=await api.getAttendanceLogs({class_level:filter.class_level,academic_year:filter.academic_year,term:filter.term,...(filter.sub_class?{sub_class:filter.sub_class}:{})});
-          saved=withReportAttendance(saved,attendanceRows(history),students,scope);
-        } catch(failure) {setAttendanceError(`Report loaded, but attendance is unavailable: ${failure.message}`);}
-      }
+      try {
+        saved = await loadReportAttendance(saved, students, scope);
+      } catch(failure) {setAttendanceError(`Report loaded, but attendance is unavailable: ${failure.message}`);}
       setReports(saved);
     } catch(err) {setError(err.message || 'Reports could not be loaded.');}
     finally {lock.current=false;setBusy(false);}

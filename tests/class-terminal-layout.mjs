@@ -1,3 +1,5 @@
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import assert from 'node:assert/strict';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser = await chromium.launch({ executablePath: process.env.CHROME_EXECUTABLE });
@@ -6,8 +8,9 @@ try {
   const subjects = ['Mathematics', 'English Language', 'Religious & Moral Education', 'Creative Arts', 'Integrated Science'];
   const reports = ['Sample Learner One', 'Sample Learner Two'].map((student_name, i) => ({
     student_name, student_id: 'demo-' + i, student_code: 'DEMO-2026-00' + (i+1), class_level: 'Kindergarten 2',
+    attendance_percentage: 92, resumption_date: '2027-01-12', sub_class:'Kindergarten 2A',
     rows: subjects.slice(0, i ? 1 : 5).map((subject, j) => ({
-      subject, class_score: 40, exam_score: j ? 42 : 0, total: j ? 82 : 40, grade: j ? 1 : 7, remark: j ? 'Excellent' : 'Pass'
+      subject, subject_code:'SUB-'+j, class_score: 40, exam_score: j ? 42 : 0, total: j ? 82 : 40, grade: j ? 1 : 7, remark: j ? 'Excellent' : 'Pass'
     })),
     summary: { total_score: i ? 40 : 368, average_score: i ? 40 : 73.6 },
     teacher_comment: 'Shows steady progress in reading and class activities.',
@@ -20,7 +23,7 @@ try {
       : path.endsWith('/assessment-reports') ? { reports } : [];
     return route.fulfill({ json });
   });
-  await page.goto((process.env.TEST_ORIGIN || 'http://127.0.0.1:5179') + '/tests/store-harness.html?enabled=1&view=class-terminal');
+  await page.goto((process.env.TEST_BASE_URL || process.env.TEST_ORIGIN || 'http://127.0.0.1:5179') + '/tests/store-harness.html?enabled=1&view=class-terminal');
   await page.getByLabel('Academic year', { exact:true }).selectOption('2026/2027');
   await page.getByLabel('Class level', { exact:true }).selectOption('Kindergarten 2');
   await page.getByRole('button', { name:'Preview report' }).click();
@@ -28,10 +31,17 @@ try {
   const first = sheets.first();
   await first.waitFor();
   assert.equal(await sheets.count(), 2);
-  assert.equal(await first.locator('tbody tr').first().locator('td').nth(1).innerText(), '0');
+  async function checkSheet(sheet) {
+    const text = await sheet.textContent();
+    for (const value of ['OFFICIAL STUDENT END OF TERM REPORT','Kindergarten 2A','92%', '2027-01-12','SUB-0',reports[0].teacher_comment,reports[0].head_comment]) assert.ok(text.includes(value), value);
+    assert.deepEqual(await sheet.locator('.terminal-sheet-stats dd').allTextContents(), ['5','368','82','40','73.6','3 – Approaching Proficient']);
+    assert.equal(await sheet.locator('tbody tr').first().locator('td').nth(2).innerText(), '0');
+    assert.deepEqual(await sheet.locator('.class-report-bar b').allTextContents(), ['40','82','82','82','82']);
+  }
+  await checkSheet(first);
   assert.ok(await first.locator('table').evaluate(table => table.clientWidth >= table.parentElement.clientWidth - 2));
   await page.evaluate(() => document.fonts.ready);
-  await first.screenshot({ path:'terminal-preview.png' });
+  await first.screenshot({ path:join(tmpdir(),'terminal-preview.png') });
   await page.setViewportSize({ width:390, height:900 });
   assert.ok(await first.evaluate(sheet => sheet.scrollWidth <= sheet.clientWidth + 1));
   await page.setViewportSize({ width:880, height:1200 });
@@ -41,6 +51,8 @@ try {
   await page.emulateMedia({ media:'print' });
   await page.evaluate(() => document.body.classList.add('accounting-printing'));
   assert.equal(await page.locator('.accounting-print .assessment-report-sheet:visible').count(), 2);
-  await page.pdf({ path:'terminal-sample.pdf', format:'A4', printBackground:true, margin:{top:'12mm',bottom:'12mm',left:'12mm',right:'12mm'} });
+  await checkSheet(page.locator('.accounting-print .assessment-report-sheet').first());
+  const pdf = await page.pdf({ path:join(tmpdir(),'terminal-sample.pdf'), format:'A4', printBackground:true, margin:{top:'12mm',bottom:'12mm',left:'12mm',right:'12mm'} });
+  assert.equal(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)?.length,2);
   console.log('PASS: class preview, zero marks, narrow screens and print layout');
 } finally { await browser.close(); }

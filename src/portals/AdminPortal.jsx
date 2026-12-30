@@ -1,3 +1,5 @@
+import BulkScoreReview, { useScoreSelection } from '../components/Academic/BulkScoreReview';
+import { reportClass } from '../lib/terminalReportRecords';
 import TermEnrolmentVerification from '../components/Academic/TermEnrolmentVerification';
 import { canonicalSchoolClass } from '../lib/classLabelMatch';
 import { canReviewEnrolments } from '../lib/enrolmentReview';
@@ -305,21 +307,21 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
       const section = canonicalSchoolClass(result.subClass);
       const classLabel = !level || section.toLowerCase().startsWith(level.toLowerCase())
         ? section : /^[a-z]$/i.test(section) ? canonicalSchoolClass(level + section) : [level, section].filter(Boolean).join(' ');
-      return { ...result, classLabel, lecturer: teacher?.name || teacher?.fullName || result.lecturer || result.instructor, studentName: student?.fullName || (result.studentName === 'N/A' ? '' : result.studentName), displayStudentId: student?.studentId || result.studentId };
+      return { ...result, classLabel, classGroup: reportClass(level || section).level, lecturer: teacher?.name || teacher?.fullName || result.lecturer || result.instructor, studentName: student?.fullName || (result.studentName === 'N/A' ? '' : result.studentName), displayStudentId: student?.studentId || result.studentId };
     });
   }, [results, onboardedStudents, teacherDirectory]);
 
   const scoreFilters = useMemo(() => {
     const choices = field => [...new Set(examPendingResults.map(row => row[field]).filter(Boolean))]
       .sort((a,b) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' }));
-    return { classes: choices('classLabel'), subjects: choices('subject') };
+    return { classes: [...new Set([...choices('classGroup'), ...choices('classLabel')])].sort((a,b)=>a.localeCompare(b,'en',{numeric:true})), subjects: choices('subject') };
   }, [examPendingResults]);
 
   const visibleScores = useMemo(() => {
     const terms = scoreSearch.toLowerCase().trim().split(/\s+/);
     const direction = scoreOrder === 'asc' ? 1 : -1;
     return examPendingResults.filter(row => {
-      if (scoreClass && row.classLabel !== scoreClass) return false;
+      if (scoreClass && row.classLabel !== scoreClass && row.classGroup !== scoreClass) return false;
       if (scoreSubject && row.subject !== scoreSubject) return false;
       const student = [row.studentName, row.displayStudentId].join(' ').toLowerCase();
       return terms.every(term => student.includes(term));
@@ -329,6 +331,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
     });
   }, [examPendingResults, scoreSearch, scoreOrder, scoreClass, scoreSubject]);
 
+  const scoreSelection = useScoreSelection(visibleScores, JSON.stringify([activeNav, scoreClass, scoreSubject, scoreSearch, scoreTarget]));
   useEffect(() => {
     if (!scoreTarget || activeNav !== 'Transcripts & Results') return;
     const target = document.getElementById('score-review-' + scoreTarget) || document.getElementById('score-approval-board');
@@ -2835,7 +2838,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                   <h2 className="panel__title" style={{ color: '#4c1d95', display: 'flex', alignItems: 'center', gap: 8 }}>
                     <FileCheck size={18} /> <span id="score-approval-board" tabIndex={-1}>Uploaded Scores — Approval Board</span>
                   </h2>
-                  <button className="academic-button" disabled={isRefreshingBackend} onClick={() => refreshBackendData()}>
+                  <button className="academic-button" disabled={isRefreshingBackend || scoreSelection.busy} onClick={() => refreshBackendData()}>
                     Refresh scores
                   </button>
                   <span className="status-pill status-pill--info">
@@ -2845,16 +2848,16 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                   </span>
                 </div>
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, padding: '12px 16px' }}>
+                <fieldset disabled={scoreSelection.busy} style={{ border: 0, minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, padding: '12px 16px' }}>
                   <div style={{ position: 'relative', flex: '1 1 260px' }}>
                     <Search aria-hidden="true" size={16} style={{ position: 'absolute', left: 12, top: 12, color: 'var(--gray-400)' }} />
                     <input type="search" aria-label="Search uploaded scores by student name or ID" placeholder="Search by student name or ID"
                       value={scoreSearch} onChange={event => setScoreSearch(event.target.value)}
                       style={{ width: '100%', padding: '10px 12px 10px 36px', borderRadius: 8, border: '1px solid var(--gray-300)' }} />
                   </div>
-                  <select aria-label="Filter uploaded scores by class" value={scoreClass} onChange={event => setScoreClass(event.target.value)}
+                  <select aria-label="Filter uploaded scores by class/subclass" value={scoreClass} onChange={event => setScoreClass(event.target.value)}
                     style={{ padding: 10, borderRadius: 8, border: '1px solid var(--gray-300)' }}>
-                    <option value="">All classes</option>
+                    <option value="">All classes / subclasses</option>
                     {scoreClass && !scoreFilters.classes.includes(scoreClass) && <option value={scoreClass}>{scoreClass}</option>}
                     {scoreFilters.classes.map(name => <option key={name} value={name}>{name}</option>)}
                   </select>
@@ -2871,7 +2874,9 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                   </select>
                   {(scoreSearch || scoreClass || scoreSubject) && <button type="button" className="btn btn-outline-green" onClick={clearScoreFilters}>{scoreClass || scoreSubject ? 'Clear filters' : 'Clear search'}</button>}
                   <span role="status" style={{ fontSize: 13 }}>{visibleScores.length} of {examPendingResults.length} scores</span>
-                </div>
+                </fieldset>
+                <BulkScoreReview selection={scoreSelection} approve={approveResult} decline={declineResult}
+                  refresh={refreshBackendData} disabled={isRefreshingBackend} />
                 <div className="panel__body" style={{ padding: 0, overflowX: 'auto' }}>
                   <table className="data-table">
                     <thead>
@@ -2896,7 +2901,12 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                       ) : visibleScores.map((r) => (
                         <tr id={'score-review-' + (r.backendId || r.id)} tabIndex={-1} key={r.id || `${r.studentId}-${r.subject}`} style={{ background: r.status === 'Declined' ? '#fff1f2' : r.status === 'Pending Approval' ? '#fffbeb' : 'transparent' }}>
                           <td>
-                            <strong>{r.studentName || MISSING_SCORE}</strong>
+                            <label style={{display:'flex',alignItems:'center',gap:8}}>
+                              <input type="checkbox" aria-label={`Select score for ${r.studentName || r.studentId} · ${r.subject}`}
+                                disabled={!r.id || !canApproveScore(r) || scoreSelection.busy || isRefreshingBackend}
+                                checked={scoreSelection.checked(r)} onChange={()=>scoreSelection.toggle(r)} />
+                              <strong>{r.studentName || MISSING_SCORE}</strong>
+                            </label>
                             <div style={{ fontSize: 11, color: '#64748b' }}>{r.displayStudentId || r.studentId || MISSING_SCORE}</div>
                           </td>
                           <td>{r.classLabel || MISSING_SCORE}</td>
@@ -2931,7 +2941,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                               </span>
                             ) : (
                               <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-                                <button
+                                <button disabled={scoreSelection.busy}
                                   onClick={async () => {
                                     try {
                                     const approver = adminRole === 'sub_admin' ? 'Sub-Admin' : 'Academic Head';
@@ -2945,7 +2955,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                                   ✅ Approve Result
                                 </button>
 
-                                <button
+                                <button disabled={scoreSelection.busy}
                                   onClick={() => {
                                     setDeclineResultModal(r);
                                     setDeclineInputNote(r.declineNote || '');

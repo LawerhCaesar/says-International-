@@ -1,0 +1,5 @@
+.class-report-chart{display:grid;gap:7px}
+.class-report-bar{display:grid;grid-template-columns:140px 1fr 35px;align-items:center;gap:8px;font-size:10px}
+.class-report-bar>div{background:#f1f5f9;height:10px}
+.class-report-bar i{display:block;background:#245b83;height:100%;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.class-report-bar { break-inside: avoid; }

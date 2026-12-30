@@ -1,5 +1,5 @@
 import { ensureTermEnrolment, enrolmentPeriod } from '../lib/termEnrolment';
-import { findScoreEntry, matchesScoreEntry, isPublished, canApproveScore, scoreSubjects, periodPlacement } from '../lib/scoreScope.js';
+import { findScoreEntry, matchesScoreEntry, isPublished, canApproveScore, scoreReviewKey, scoreSubjects, periodPlacement } from '../lib/scoreScope.js';
 import { classLabelMatches } from '../lib/classLabelMatch.js';
 import { savedBillItems } from '../lib/savedBillItems';
 import { saveReportRequest } from '../lib/reportRecords.js';
@@ -2495,6 +2495,57 @@ export function PortalDataProvider({ children, enabled = false }) {
     return confirmed;
   }
 
+  async function reviewScore(id, decline, note, expected) {
+    if (decline && !String(note || '').trim()) throw new Error('Enter a comment explaining why the result was declined.');
+    const notificationIssue = warning => {
+      if (!expected) throw new Error(warning);
+      return { warning };
+    };
+    const record = dataRef.current.results.find(r => r.id === id || r.backendId === id);
+    if (!canApproveScore(record)) throw new Error('Only pending exam scores can be reviewed. Declined scores must be corrected and resubmitted.');
+    const token = getAuthToken();
+    if (expected && scoreReviewKey(record) !== expected) throw new Error('Submission changed. Review it again.');
+    const lock = 'review-score:' + (record.backendId || record.id);
+    if (writeLocksRef.current.has(lock)) throw new Error('This score is already being reviewed.');
+    writeLocksRef.current.add(lock);
+    try {
+      // Recheck the saved decision in case a different reviewer acted after the board loaded.
+      const raw = record.assessmentRecord
+        ? await api.getScoreSheet(record.backendId)
+        : (await api.getResults()).find(row => row.id === record.id);
+      const body = raw?.data ?? raw;
+      const latest = body && mapScoreSheetEntry(body.entry || body.sheet || body.score_sheet || body);
+      if (!mountedRef.current || !token || token !== getAuthToken()) throw new Error('Session changed.');
+      if (!canApproveScore(latest) || latest.id !== (record.backendId || record.id)
+        || latest.score !== record.score || latest.updatedAt !== record.updatedAt
+        || latest.decisionRevision !== record.decisionRevision) {
+        throw new Error('This score has changed. Review the refreshed approval board.');
+      }
+      if (!decline) {
+        if (record.assessmentRecord) {
+          const response = await api.publishScoreSheet(record.backendId);
+          if (!isPublished(response) || (response.score_sheet_id && response.score_sheet_id !== record.backendId)) {
+            throw new Error('The server did not confirm publication of this score. Refresh and check its status.');
+          }
+        } else await api.updateResultStatus(id, { status: 'Approved' });
+        setData(current => ({ ...current, results: current.results.map(r => r.id === id || r.backendId === id ? { ...r, status: 'Approved', declineNote: null } : r) }));
+        return;
+      }
+      const authorKey = String(record?.teacherId || '').toLowerCase();
+      const author = authorKey ? (dataRef.current.teacherDirectory || []).find(row => [row.id,row.userId,row.user_id,row.staffId,row.email].filter(Boolean).some(value => String(value).toLowerCase() === authorKey)) : null;
+      const response = await api.updateResultStatus(record.backendId || record.id, { status: 'Declined', decline_note: note.trim() });
+      setData(current => ({ ...current, results: current.results.map(r => r.id === id || r.backendId === id ? { ...r, status: 'Declined', declineNote: note.trim() } : r) }));
+      if (response?.notification?.id || response?.notification_id) return;
+      if (!author?.email) return notificationIssue('Result declined and excluded from transcripts. Teacher message could not be sent because the saved author is not linked to a teacher email. Backend notification delivery is required.');
+      try {
+        await api.sendMessage({ recipient_role: 'teacher', recipient_name: author.name || author.fullName, recipient_email: author.email, student_name: record.studentName, subject: `Result declined: ${record.subject}`, body: `Head Admin returned the result for ${record.studentName || record.studentId}, ${record.subject}, ${record.term || ''} ${record.year || ''}.\n\n${note.trim()}\n\nCorrect the score sheet and resubmit for approval.` });
+      } catch (error) { return notificationIssue(`Result declined and excluded from transcripts, but teacher message was not confirmed: ${error.message}`); }
+    } finally {
+      writeLocksRef.current.delete(lock);
+      if (!expected && mountedRef.current && token === getAuthToken()) await refreshBackendData();
+    }
+  }
+
   const value = useMemo(() => ({
     ...data,
     syncDirectoryUser: (user) => {
@@ -2564,52 +2615,8 @@ export function PortalDataProvider({ children, enabled = false }) {
       });
       api.recordResult(result).catch((e) => console.warn('Backend result record fallback:', e));
     },
-    approveResult: async (id, note) => {
-      const record = dataRef.current.results.find(r => r.id === id || r.backendId === id);
-      if (!canApproveScore(record)) throw new Error('Only pending exam scores can be approved. Declined scores must be corrected and resubmitted.');
-      const lock = 'approve-score:' + id;
-      if (writeLocksRef.current.has(lock)) throw new Error('This score is already being reviewed.');
-      writeLocksRef.current.add(lock);
-      try {
-        // Recheck the saved decision in case a different reviewer acted after the board loaded.
-        const raw = record.assessmentRecord
-          ? await api.getScoreSheet(record.backendId)
-          : (await api.getResults()).find(row => row.id === record.id);
-        const body = raw?.data ?? raw;
-        const latest = body && mapScoreSheetEntry(body.entry || body.sheet || body.score_sheet || body);
-        if (!canApproveScore(latest) || latest.id !== (record.backendId || record.id)
-          || latest.score !== record.score || latest.updatedAt !== record.updatedAt
-          || latest.decisionRevision !== record.decisionRevision) {
-          await refreshBackendData();
-          throw new Error('This score has changed. Review the refreshed approval board.');
-        }
-        if (record.assessmentRecord) {
-          const response = await api.publishScoreSheet(record.backendId);
-          if (!isPublished(response) || (response.score_sheet_id && response.score_sheet_id !== record.backendId)) {
-            throw new Error('The server did not confirm publication of this score. Refresh and check its status.');
-          }
-        } else await api.updateResultStatus(id, { status: 'Approved' });
-        setData(current => ({ ...current, results: current.results.map(r => r.id === id || r.backendId === id ? { ...r, status: 'Approved', declineNote: null } : r) }));
-        await refreshBackendData();
-      } finally {
-        writeLocksRef.current.delete(lock);
-      }
-    },
-    declineResult: async (id, note) => {
-      if (!String(note || '').trim()) throw new Error('Enter a comment explaining why the result was declined.');
-      const record = dataRef.current.results.find(row => row.id === id || row.backendId === id);
-      const authorKey = String(record?.teacherId || '').toLowerCase();
-      const author = authorKey ? (dataRef.current.teacherDirectory || []).find(row => [row.id,row.userId,row.user_id,row.staffId,row.email].filter(Boolean).some(value => String(value).toLowerCase() === authorKey)) : null;
-      const response = await api.updateResultStatus(id, { status: 'Declined', decline_note: note.trim() });
-      setData(current => ({ ...current, results: current.results.map(r => r.id === id || r.backendId === id ? { ...r, status: 'Declined', declineNote: note.trim() } : r) }));
-      await refreshBackendData();
-      if (response.notification?.id || response.notification_id) return;
-      if (!author?.email) throw new Error('Result declined and excluded from transcripts. Teacher message could not be sent because the saved author is not linked to a teacher email. Backend notification delivery is required.');
-      try {
-        await api.sendMessage({ recipient_role: 'teacher', recipient_name: author.name || author.fullName, recipient_email: author.email, student_name: record.studentName, subject: `Result declined: ${record.subject}`, body: `Head Admin returned the result for ${record.studentName || record.studentId}, ${record.subject}, ${record.term || ''} ${record.year || ''}.\n\n${note.trim()}\n\nCorrect the score sheet and resubmit for approval.` });
-        await refreshBackendData();
-      } catch (error) { throw new Error(`Result declined and excluded from transcripts, but teacher message was not confirmed: ${error.message}`); }
-    },
+    approveResult: (id, note, expected) => reviewScore(id, false, note, expected),
+    declineResult: (id, note, expected) => reviewScore(id, true, note, expected),
     registerCourse: (course) => setData((current) => ({
       ...current,
       courses: current.courses.includes(course) ? current.courses : [...current.courses, course],
