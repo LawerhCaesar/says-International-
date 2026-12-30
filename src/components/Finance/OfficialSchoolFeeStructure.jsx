@@ -4,6 +4,7 @@ import { downloadText } from './AccountingUI';
 import { studentSavedBills, studentBillAmount } from '../../lib/studentSavedBills';
 import SavedBillManager from './SavedBillManager';
 import SavedBillStatement from './SavedBillStatement';
+import FeeTemplateSync from './FeeTemplateSync';
 import { billingPeriod, billingPeriodLabel } from '../../lib/billingPeriod.js';
 import SchoolPrintHeader from '../School/SchoolPrintHeader';
 import SchoolContactDetails from '../School/SchoolContactDetails';
@@ -1691,6 +1692,12 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
             <Send size={14} /> Advanced Post Dialog
           </button>
         </div>
+      </div>
+
+      <div className="no-print">
+        <FeeTemplateSync academicYear={periodForStudent().academicYear} academicTerm={periodForStudent().term}
+          feeSchedule={feeSchedule} stationerySchedule={stationerySchedule}
+          onLoaded={saved=>{setSharedFeeSchedule(saved.feeSchedule);setStationerySchedule(saved.stationerySchedule);}} />
       </div>
 
       {/* ── TWO-TIERED CLASS & GRADE LEVEL HIERARCHY SELECTOR BAR ── */}

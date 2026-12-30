@@ -38,13 +38,18 @@ The owner must merge and deploy this frontend patch. The connected backend
 account has read access to the owning frontend repository, not push/deploy
 access. This patch does not change backend validation or any production bill.
 
-A read-only production check during this repair found no saved fee-template
-snapshot for 2026/2027, Term 1. Before posting, Head Admin must save the reviewed,
-approved fee catalogue for that period through the existing template workflow,
-including the canonical class key and an explicit active income-account mapping
-for each fee. The backend currently resolves the posting's canonical class
-level (for example Basic 1), so a template containing only Basic 1A is not a
-substitute. Browser defaults are not evidence of approved shared rates.
+A separate owner-authorized backend operation has now saved the approved
+2026/2027 Term 1 catalogue with stable item IDs and explicitly confirmed income
+account mappings. Load that shared snapshot instead of the browser defaults.
+The catalogue uses canonical class keys such as Basic 1, which are the keys the
+backend resolves during posting; Basic 1A alone is not a substitute.
+
+This patch also mounts the existing Load/Save shared-template controls in
+Official Fee Schedule and adds an income-account selector for each saved fee.
+Account edits preserve catalogue IDs and amounts, remove contradictory old
+account aliases, and remain local until a versioned Save succeeds. Changing
+period requires reloading its version. The server verifies active income
+accounts and rejects stale versions; changed mappings affect future bills only.
 
 Load a fresh saved template, preserve its item IDs, and verify any existing
 invoice before posting. Do not create a production bill merely to test this
