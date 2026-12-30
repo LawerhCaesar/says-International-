@@ -1,0 +1,183 @@
+--- a/app/api/v1/endpoints/finance.py
++++ b/app/api/v1/endpoints/finance.py
+@@ -298,6 +298,67 @@
+         return value
+ 
+ 
++class ReceiptCorrection(BaseModel):
++    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
++    payer_name: str = Field(min_length=1, max_length=200)
++    transaction_ref: str = Field(max_length=100)
++    reason: str = Field(min_length=1, max_length=250)
++    version: int = Field(strict=True, ge=0)
++
++    @field_validator("payer_name", "transaction_ref", "reason")
++    @classmethod
++    def printable(cls, value):
++        if not value.isprintable():
++            raise ValueError("Use a single line of printable text")
++        return value
++
++
++@router.patch("/payments/{payment_id}/receipt")
++async def correct_receipt(payment_id: UUID, payload: ReceiptCorrection,
++    current_user: User = Depends(RoleChecker([UserRole.ADMIN, UserRole.SIMS_ADMIN, UserRole.ACCOUNTANT], strict=True)),
++    db: AsyncSession = Depends(get_db), idempotency_key: str = Header(..., alias="Idempotency-Key")):
++    from app.services.change_audit import record_change
++    from app.services.financial_periods import assert_period_open
++    from app.services.fee_receipt_archive import saved_receipt_numbers
++    from app.services.access import require_student
++
++    async def operation():
++        payment = (await db.execute(select(FeePayment).where(
++            FeePayment.id == payment_id).with_for_update())).scalar_one_or_none()
++        if payment is None:
++            raise HTTPException(404, "Payment not found")
++        await require_student(db, str(payment.student_id), current_user)
++        fee = await db.get(StudentFee, payment.fee_id)
++        if not fee or fee.student_id != payment.student_id or fee.status == FeeStatus.CANCELLED:
++            raise HTTPException(409, "Invoice requires reconciliation")
++        if payment.reversal_id or payment.receipt_version != payload.version:
++            raise HTTPException(409, "Receipt voided or changed")
++        if not (await saved_receipt_numbers(db, [payment])).get(payment.id):
++            raise HTTPException(409, "Missing original receipt number")
++        await assert_period_open(db, date.today())
++        await assert_period_open(db, payment.payment_date.date())
++
++        def snapshot():
++            return {"payment_id": str(payment.id), "receipt_version": payment.receipt_version,
++                    "payer_name": payment.display_payer, "transaction_ref": payment.display_reference or ""}
++
++        before = snapshot()
++        if (before["payer_name"], before["transaction_ref"]) == (payload.payer_name, payload.transaction_ref):
++            raise HTTPException(422, "No receipt changes")
++        payment.receipt_payer = payload.payer_name
++        payment.receipt_ref = payload.transaction_ref
++        payment.receipt_version += 1
++        after = snapshot()
++        record_change(db, "student_fee", fee.id, "receipt_correction", payload.reason,
++                      before, after, current_user.id)
++        await db.flush()
++        return after
++
++    return await run_idempotent(db, key=idempotency_key,
++        scope=f"single-school:receipt:{payment_id}:{current_user.id}",
++        payload=payload.model_dump(mode="json"), operation=operation)
++
++
+ @router.post("/payments/{payment_id}/reverse", response_model=FeePaymentResponse)
+ async def reverse_fee_payment(payment_id: UUID, payload: FeePaymentReversalRequest,
+     current_user: User = Depends(RoleChecker([UserRole.ADMIN, UserRole.SIMS_ADMIN, UserRole.SUPER_ADMIN], strict=True)),
+@@ -405,8 +466,8 @@
+ 
+ def _payment_details(payment, invoice_id, allocations=None, receipt_number=None):
+     return {"id": str(payment.id), "invoice_id": str(invoice_id),
+-            "student_id": str(payment.student_id), "payerName": payment.payer_name,
+-            "payer_name": payment.payer_name, "description": payment.receipt_description,
++            "student_id": str(payment.student_id), "payerName": payment.display_payer,
++            "payer_name": payment.display_payer, "description": payment.receipt_description,
+             "receipt_status": "voided" if payment.reversal_id else "issued",
+             "reversal": ({"id": str(payment.reversal_id), "reversed_at": _utc_iso(payment.reversed_at),
+                 "reason": payment.reversal_reason,
+@@ -416,7 +477,7 @@
+             "payment_date": _utc_iso(payment.payment_date),
+             "recorded_at": _utc_iso(payment.recorded_at),
+             "cashier_id": str(payment.recorded_by) if payment.recorded_by else None,
+-            "transaction_ref": payment.transaction_ref,
++            "transaction_ref": payment.display_reference,
+             "source_account_id": str(payment.funding_account_id) if payment.funding_account_id else None,
+             "allocations": allocations or [],
+             "receipt_number": receipt_number}
+@@ -448,10 +509,6 @@
+ 
+     if fee.status == FeeStatus.CANCELLED:
+         raise HTTPException(409, "Cancelled bills cannot receive payments")
+-    if payload.transactionRef and (await db.execute(select(FeePayment.id).where(
+-        FeePayment.transaction_ref == payload.transactionRef,
+-    ))).first():
+-        raise HTTPException(409, "Transaction reference has already been recorded")
+     before_payment = {"paid_amount": str(fee.paid_amount), "status": fee.status.value}
+     new_paid_total = money(fee.paid_amount) + money(payload.paidAmount)
+     if new_paid_total > money(fee.billed_amount):
+@@ -507,14 +564,14 @@
+         await db.flush()
+     except IntegrityError:
+         await db.rollback()
+-        raise HTTPException(409, "Transaction reference has already been recorded")
++        raise HTTPException(409, "Payment integrity conflict. Reconcile the payment before retrying.")
+ 
+     if resolved is not None:
+         for position, (account, amount) in enumerate(resolved, start=1):
+             db.add(saved_allocation(payment_record, account, amount, position))
+     await post_balanced_transaction(
+         db,
+-        transaction_ref=transaction_ref,
++        transaction_ref=f"FEE-{payment_id.hex.upper()}",
+         posted_by_id=current_user.id,
+         fee_payment_id=payment_record.id,
+         effective_date=(payload.paymentDate.date() if isinstance(payload.paymentDate, datetime)
+--- a/app/api/v1/endpoints/finance_v3.py
++++ b/app/api/v1/endpoints/finance_v3.py
+@@ -87,11 +87,12 @@
+         raise HTTPException(409, "Original receipt number is unavailable; reconcile the source record before reprinting")
+     pdf = render_fee_receipt({
+         "reference": reference, "student": student.full_name, "student_code": student.student_id,
+-        "payer_name": payment.payer_name,
+-        "description": payment.receipt_description,
++        "payer_name": payment.display_payer,
++        "description": ((f"Corrected copy v{payment.receipt_version} - " if payment.receipt_version else "")
++                        + (payment.receipt_description or "Payment")),
+         "reversed": bool(payment.reversal_id), "reversal_reason": payment.reversal_reason,
+         "term": fee.term, "amount": payment.amount, "payment_method": payment.payment_method,
+-        "transaction_ref": payment.transaction_ref, "payment_date": payment.payment_date,
++        "transaction_ref": payment.display_reference, "payment_date": payment.payment_date,
+         "allocations": [{"accountCode": row.account_code, "accountName": row.account_name,
+                          "amount": row.amount} for row in allocations],
+     })
+--- a/app/models/__init__.py
++++ b/app/models/__init__.py
+@@ -390,7 +390,19 @@
+         UUID(as_uuid=True), ForeignKey("school_accounts.id", ondelete="RESTRICT"), nullable=True, index=True
+     )
+     payment_method: Mapped[str] = mapped_column(String(50), default="Mobile Money")
+-    transaction_ref: Mapped[Optional[str]] = mapped_column(String(100), unique=True, nullable=True)
++    transaction_ref: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
++    receipt_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
++    receipt_payer: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
++    receipt_ref: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
++
++    @property
++    def display_payer(self):
++        return self.receipt_payer if self.receipt_version else self.payer_name
++
++    @property
++    def display_reference(self):
++        return self.receipt_ref if self.receipt_version else self.transaction_ref
++
+     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+     recorded_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+     payment_date: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=dt.datetime.utcnow)
+--- a/app/schemas/accountant_portal.py
++++ b/app/schemas/accountant_portal.py
+@@ -163,6 +163,7 @@
+     payer_name: Optional[str] = None
+     payment_method: Optional[str] = None
+     receipt_status: Optional[str] = None
++    receipt_version: Optional[int] = None
+     allocations: List[dict] = Field(default_factory=list)
+ 
+ 
+--- a/app/services/student_ledger_projection.py
++++ b/app/services/student_ledger_projection.py
+@@ -69,8 +69,9 @@
+         if payment is None:
+             return {}
+         receipt_number = receipt_numbers.get(payment.id)
+-        return {"receipt_number": receipt_number, "transaction_ref": payment.transaction_ref,
+-            "payer_name": payment.payer_name, "payment_method": payment.payment_method,
++        return {"receipt_number": receipt_number, "transaction_ref": payment.display_reference,
++            "payer_name": payment.display_payer, "payment_method": payment.payment_method,
++            "receipt_version": payment.receipt_version,
+             "receipt_status": "voided" if payment.reversal_id else "issued",
+             "allocations": allocations[payment.id],
+             "description": (getattr(payment, "receipt_description", None)

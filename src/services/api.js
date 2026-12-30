@@ -470,6 +470,11 @@ function newIdempotencyKey(studentId, term, year) {
   return `${uuid}:${studentId}:${term}:${year}`;
 }
 
+export function canCorrectReceipt(row, role) {
+  return ['head_admin', 'accountant'].includes(role) && row?.receiptStatus === 'issued' &&
+    Boolean(row.paymentId && row.receiptNumber) && Number.isSafeInteger(row.receiptVersion) && row.receiptVersion >= 0;
+}
+
 export function mapStudentLedgerFromApi(raw = {}) {
   const source = Array.isArray(raw) ? { ledger_entries: raw } : (raw || {});
   const entries = Array.isArray(source.ledger_entries)
@@ -488,9 +493,14 @@ export function mapStudentLedgerFromApi(raw = {}) {
       const isDebit = explicitDebit > 0 || /DEBIT|BILL|LEVY|CHARGE/.test(type);
       const isCredit = explicitCredit > 0 || /CREDIT|RECEIPT|PAYMENT|WAIVER/.test(type);
       return {
-        id: entry.id || entry.reference || `led-${idx}`,
+        id: entry.id || entry.payment_id || `led-${idx}`,
+        paymentId: entry.payment_id || entry.paymentId || '',
+        transactionRef: entry.transaction_ref ?? entry.transactionRef ?? '',
+        receiptStatus: entry.receipt_status,
+        receiptVersion: entry.receipt_version,
+        receiptNumber: entry.receipt_number,
         date: entry.date || entry.posted_at || entry.created_at || '',
-        reference: entry.reference || entry.ref || entry.receipt_number || entry.invoice_number || '',
+        reference: entry.receipt_number || entry.reference || entry.ref || entry.invoice_number || '',
         description: entry.description || entry.narration || entry.notes || type || 'Ledger entry',
         notes: entry.notes || '',
         allocations: entry.allocations,
@@ -1277,6 +1287,22 @@ export const api = {
       headers: { 'Idempotency-Key': paymentData.idempotencyKey },
       body: JSON.stringify(payload),
     });
+  },
+
+  correctReceipt: async (row, payer, reference, reason) => {
+    if (!canCorrectReceipt(row, getAuthUser()?.role)) throw new Error('Receipt correction unavailable.');
+    const payer_name = payer.trim(), transaction_ref = reference.trim();
+    if (!payer_name || !reason.trim() || (payer_name === row.payerName && transaction_ref === row.transactionRef))
+      throw new Error('Enter a change and a reason for this correction.');
+    const result = await request(`/finance/payments/${encodeURIComponent(row.paymentId)}/receipt`, {
+      method: 'PATCH',
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+      body: JSON.stringify({ payer_name, transaction_ref, reason: reason.trim(), version: row.receiptVersion }),
+    });
+    if (result?.payment_id !== row.paymentId || result.receipt_version !== row.receiptVersion + 1 ||
+        result.payer_name !== payer_name || result.transaction_ref !== transaction_ref)
+      throw new Error('Correction unconfirmed. Refresh payment history before trying again.');
+    return result;
   },
 
   reconcileFeePayment: (feeId, key) => request(`/finance/fees/${encodeURIComponent(feeId)}/payments/by-idempotency-key`, { headers: { 'Idempotency-Key': key } }),

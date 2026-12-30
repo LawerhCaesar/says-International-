@@ -21,6 +21,8 @@ import {
 import '../components/Portal/Portal.css';
 import './RosterFilters.css';
 import './Admissions.css';
+import StudentPaymentHistory from '../components/Finance/StudentPaymentHistory';
+import '../components/Finance/ReceiveStudentPayment.css';
 import { usePortalData, formatClassToBasic, buildStudentTranscriptData, MISSING_SCORE, findTeachingAssignment, isBackendUuid } from '../data/PortalStore';
 import OfficialApplicationForm from '../components/Onboarding/OfficialApplicationForm';
 import OfficialSchoolFeeStructure from '../components/Finance/OfficialSchoolFeeStructure';
@@ -46,6 +48,7 @@ const NAV = [
   { icon: <FileText size={15} />, label: 'Applications & Forms', badge: null },
   { icon: <Users size={15} />, label: 'Student Roster', badge: null },
   { icon: <School size={15} />, label: 'Classes & Staff', badge: null },
+  { icon: <CreditCard size={15} />, label: 'Student Receipts', badge: null },
   { icon: <CreditCard size={15} />, label: 'Payroll Management', badge: null },
   { icon: <GraduationCap size={15} />, label: 'Academics', badge: null },
   { icon: <CreditCard size={15} />, label: 'Card Issuance & Smart Identity', badge: null },
@@ -113,6 +116,7 @@ const LEVEL_OPTIONS = [
 
 export default function AdminPortal({ onSignOut, initialAdminRole }) {
   const {
+    studentFees = [],
     onboardedStudents,
     applications,
     academicSettings,
@@ -1028,6 +1032,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
           </div>
           <span className="sidebar-section-label">Management</span>
           {NAV.filter(item => {
+            if (item.label === 'Student Receipts') return adminRole === 'head_admin';
             if (adminRole === 'head_admin') {
               return item.label !== 'Submit PV Request';
             }
@@ -3104,6 +3109,15 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
           )}
 
           {/* ── CLASSES & STAFF ── */}
+          {adminRole === 'head_admin' && activeNav === 'Student Receipts' && (
+            <section className="receive-payment-page">
+              <h1>Student Receipts</h1>
+              <StudentPaymentHistory fees={[...studentFees, ...(onboardedStudents || []).map(s => ({
+                studentId: s.databaseStudentId || s.id || s.studentId,
+                studentName: s.fullName || s.name || s.studentName || s.studentId,
+              }))]} />
+            </section>
+          )}
           {adminRole === 'head_admin' && activeNav === 'Payroll Management' && <Payroll />}
           {activeNav === 'Classes & Staff' && (
             <div className="animate-fade-up">

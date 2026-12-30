@@ -1,18 +1,24 @@
-// Read-only mocked ledger; no real payments are submitted.
+// Synthetic ledger with audited metadata corrections; no real payments are submitted.
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_EXECUTABLE});
-let reads=0,posts=0,fail=false;
+let version=0,ref='SAME',reads=0,posts=0,fail=false;
 try {
  const page=await browser.newPage();
  await page.route('**/api/**',async route=>{
   const request=route.request(),path=new URL(request.url()).pathname;
   if(request.method()==='POST')posts++;
   let data=[],status=200;
+  if(request.method()==='PATCH'){
+   assert.equal(path.endsWith('/finance/payments/payment-1/receipt'),true);
+   assert.deepEqual(request.postDataJSON(),{payer_name:'Test payer',transaction_ref:'New',reason:'Typo',version:0});
+   version++;ref='New';
+   data={payment_id:'payment-1',receipt_version:version,payer_name:'Test payer',transaction_ref:ref};
+  }
   if(path.endsWith('/finance/fees')) data=[{id:'invoice-1',student_id:'student-1',student_name:'History Student',billed_amount:100,paid_amount:100,balance:0}];
   if(path.endsWith('/finance/students/student-1/ledger')) {
    reads++;
-   data={entries:[{id:'payment-1',type:'PAYMENT',credit:100,reference:'RCPT-HISTORY',date:'2026-10-19',notes:'Tuition payment'},{id:'waiver-1',type:'WAIVER',credit:20,reference:'WAIVER-1'}]};
+   data={entries:[{id:'payment-1',payment_id:'payment-1',payer_name:'Test payer',receipt_number:'RCPT-HISTORY',transaction_ref:ref,receipt_version:version,receipt_status:'issued',type:'PAYMENT',credit:100,reference:'RCPT-HISTORY',date:'2026-10-19',notes:'Tuition payment'},{id:'waiver-1',type:'WAIVER',credit:20,reference:'WAIVER-1'}]};
    if(fail){status=500;data={detail:'Ledger temporarily unavailable'};}
   }
   await route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
@@ -31,6 +37,12 @@ try {
  await page.getByRole('button',{name:'Payment History',exact:true}).click();
  await page.getByLabel('History student').selectOption('student-1');
  await page.getByRole('cell',{name:'RCPT-HISTORY',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Edit receipt'}).click();
+ await page.getByLabel('Transaction reference').fill('New');
+ await page.getByLabel('Reason for correction').fill('Typo');
+ await page.getByRole('button',{name:'Save correction'}).click();
+ await page.getByRole('cell',{name:'New',exact:true}).waitFor();
+ assert.equal(version,1);
  fail=true;
  await page.getByRole('button',{name:'Refresh payment history'}).click();
  await page.getByRole('alert').filter({hasText:'Ledger temporarily unavailable'}).waitFor();

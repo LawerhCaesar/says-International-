@@ -69,15 +69,17 @@ export default function ReceiveStudentPayment() {
    if(String(invoice?.id)!==String(input.fee.id))throw new Error('The updated invoice was not confirmed. Reconcile the original payment.');
    const number=raw.receipt_number || raw.receipt?.receipt_number || raw.data?.receipt_number;
    if(!number)throw new Error('Receipt number missing. Reconcile the original payment before continuing.');
-   const receipt={id:raw.payment.id,payerName:raw.payment.payerName || raw.payment.payer_name || '',reference:number,type:'PAYMENT',amount:raw.payment.amount || input.payment.paidAmount,credit:input.payment.paidAmount,date:input.payment.paymentDate.slice(0,10),paymentMethod:input.payment.paymentMethod,allocations:raw.payment.allocations.map(line=>({...line,accountName:line.accountName || line.account_name || line.accountCode || line.account_code,accountCode:line.accountCode || line.account_code}))};
+   const receipt={id:raw.payment.id,paymentId:raw.payment.id,transactionRef:raw.payment.transaction_ref ?? input.payment.transactionRef,payerName:raw.payment.payerName || raw.payment.payer_name || '',reference:number,type:'PAYMENT',amount:raw.payment.amount || input.payment.paidAmount,credit:input.payment.paidAmount,date:input.payment.paymentDate.slice(0,10),paymentMethod:input.payment.paymentMethod,allocations:raw.payment.allocations.map(line=>({...line,accountName:line.accountName || line.account_name || line.accountCode || line.account_code,accountCode:line.accountCode || line.account_code}))};
    // The store confirms the matching updated invoice before returning.
    // A missing receipt must never cause a second payment submission.
    setConfirmation({fee:input.fee,receipt});setShowReceipt(Boolean(receipt));
    retry.complete();setPending(null);setForm(empty());
   }catch(err){
    if(retry){
-    try {retry.rejected(err);}catch{/* Keep the original local key and locked inputs. */}
-    if(!pending && [401,403,422].includes(err.status))setPending(null);
+    try {
+     if(retry.rejected(err))setPending(null);
+    }catch{/* Keep the original local key and locked inputs. */}
+
    }
    setError(err.message || 'Payment was not confirmed. Retry the original payment.');
   }finally{lock.current=false;setBusy(false);}
@@ -89,13 +91,13 @@ export default function ReceiveStudentPayment() {
    <button type="button" className={`btn ${tab==='history'?'btn-green':'btn-outline-green'}`} aria-pressed={tab==='history'} onClick={()=>setTab('history')}>Payment History</button>
    <button type="button" className={`btn ${tab==='reprint'?'btn-green':'btn-outline-green'}`} aria-pressed={tab==='reprint'} onClick={()=>setTab('reprint')}>Re-print Receipt</button>
   </div>
-  {tab!=='receive' ? <StudentPaymentHistory key={tab} fees={studentFees} reprint={tab==='reprint'} initialStudentId={confirmation?.fee.studentId || fee?.studentId} /> : <>
+  {tab!=='receive' ? <StudentPaymentHistory key={tab} fees={studentFees} reprint={tab==='reprint'} onCorrected={id=>{if(confirmation?.receipt?.paymentId===id)setConfirmation(null);}} initialStudentId={confirmation?.fee.studentId || fee?.studentId} /> : <>
   {error && <p role="alert" className="receive-payment-error">{error}</p>}
-  {pending && <p role="status">An earlier payment needs confirmation. Retry with its original details. Reference: {pending.key}</p>}
+  {pending && <p role="status">An earlier payment needs confirmation. Retry with its original details. Request ID: {pending.key}</p>}
   {!ready && !error && <p role="status">Checking saved payment requests…</p>}
   {confirmation ? <div role="status" className="receive-payment-confirmed">
    <h2>Payment saved for {confirmation.fee.studentName}</h2>
-   {confirmation.receipt ? <><p>Receipt {confirmation.receipt.reference} · GHS {Number(confirmation.receipt.amount).toFixed(2)}</p><button type="button" className="btn btn-outline-green" onClick={()=>setShowReceipt(true)}>Print Receipt</button></> : <p>The payment is saved, but the server did not return a receipt number. Check the student ledger or contact the backend administrator. Do not submit this payment again.</p>}
+   {confirmation.receipt ? <><p>Receipt {confirmation.receipt.reference} · Transaction ID {confirmation.receipt.paymentId} · GHS {Number(confirmation.receipt.amount).toFixed(2)}</p><button type="button" className="btn btn-outline-green" onClick={()=>setShowReceipt(true)}>Print Receipt</button></> : <p>The payment is saved, but the server did not return a receipt number. Check the student ledger or contact the backend administrator. Do not submit this payment again.</p>}
    {!pending && <button type="button" className="btn btn-green" onClick={()=>{setConfirmation(null);setSearch('');setError('');}}>Receive another payment</button>}
   </div> : <form onSubmit={submit} aria-label="Receive student payment">
    <fieldset disabled={busy || Boolean(pending) || !ready}>
@@ -108,7 +110,7 @@ export default function ReceiveStudentPayment() {
      <label>Amount received (GHS)<input required type="number" min="0.01" step="0.01" max={fee?.balance} value={form.paidAmount} onChange={e=>change('paidAmount',e.target.value)} /></label>
      <label>Payment method<select aria-label="Payment method" value={form.paymentMethod} onChange={e=>change('paymentMethod',e.target.value)}>{['Cash','Mobile Money','Bank Transfer','Cheque'].map(value=><option key={value}>{value}</option>)}</select></label>
      <label>Payment date<input type="date" required value={form.paymentDate} onChange={e=>change('paymentDate',e.target.value)} /></label>
-     <label>Transaction reference<input value={form.transactionRef} onChange={e=>change('transactionRef',e.target.value)} /></label>
+     <label>Transaction reference<input maxLength={100} placeholder="Optional · may be reused" value={form.transactionRef} onChange={e=>change('transactionRef',e.target.value)} /></label>
     </div>
     {!enabled && <p role="status">Payment allocation submission is disabled pending deployed backend verification.</p>}
     {accountError && <p role="alert">{accountError}</p>}

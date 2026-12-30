@@ -247,7 +247,7 @@ function Items({ name, items }) {
     </section>
   );
 }
-function Salary({ person, period, save }) {
+function Salary({ person, period, save, rebuild }) {
   const profile = person.profile;
   const [method, setMethod] = useState(profile?.method || 'bank');
   const [change, setChange] = useState(false);
@@ -269,7 +269,7 @@ function Salary({ person, period, save }) {
       ...(replace
         ? { destination: { provider: f.get('provider').trim(), account: f.get('account').trim() } }
         : {}),
-    }));
+    }), rebuild);
   }
   return (
     <form onSubmit={submit} autoComplete="off">
@@ -326,7 +326,7 @@ function Salary({ person, period, save }) {
           placeholder={profile === null ? 'Initial salary setup' : undefined}
           pattern={profile === null ? undefined : '.*\\S.*'} />
       </label>
-      <button className="pr-primary">Save salary terms</button>
+      <button className="pr-primary">{rebuild ? 'Save salary terms and rebuild draft' : 'Save salary terms'}</button>
     </form>
   );
 }
@@ -599,6 +599,20 @@ function Panel({ data, view, period, role, save, navigate, reviewRequired }) {
     ) : (
       <p>No changes recorded this month.</p>
     );
+  if (status === 'submitted' && ['setup', 'policy'].includes(view)) {
+    return <>
+      <h2>Payroll submitted for {monthTitle(period)}</h2>
+      <p>A Head Admin must return the run before changes. Review the recalculated draft and submit it again for approval.</p>
+      {can('return') && <form onSubmit={event => {
+        event.preventDefault();
+        const reason = new FormData(event.currentTarget).get('reason').trim();
+        save('return', () => ({ reason }));
+      }}>
+        <label>Reason for return<input name="reason" required maxLength={250} /></label>
+        <button className="pr-primary">Return for editing</button>
+      </form>}
+    </>;
+  }
   if (view === 'policy') {
     if (!can('policy')) return <p>Policy setup requires a Head Admin and an open, draft or returned month.</p>;
     return <PayrollPolicy period={period} staff={staff} save={save} />;
@@ -615,7 +629,7 @@ function Panel({ data, view, period, role, save, navigate, reviewRequired }) {
           <button className="pr-primary" onClick={() => navigate('run')}>Continue to prepare &amp; review <ArrowRight size={16} /></button>
         )}
         {select(eligible)}
-        {person && <Salary key={employee} person={person} period={period} save={save} />}
+        {person && <Salary rebuild={!!run && missing.every(s => s.staff_id === employee)} key={employee} person={person} period={period} save={save} />}
       </>
     );
   }
@@ -632,13 +646,13 @@ function Panel({ data, view, period, role, save, navigate, reviewRequired }) {
           {monthTitle(period)} · {labels[status]}
         </h2>
         {run?.stale && <p>Salary terms changed. Rebuild the draft.</p>}
-        {run && !run.stale && (
+        {run && status !== 'returned' && !run.stale && (
           <>
             <Summary rows={rows} />
             <Register rows={rows} />
           </>
         )}
-        {status === 'returned' && <p>Reason for return · {run.return_reason}</p>}
+        {status === 'returned' && <p>Reason for return · {run.return_reason}. Rebuild to see updated figures. <button onClick={() => navigate('setup')}>Edit salary elements</button></p>}
         {can('prepare') &&
           (!eligible.length || missing.length > 0 ? (
             <p>Complete salary setup for all eligible employees before preparing payroll.</p>
@@ -788,12 +802,13 @@ function Workspace({ role, self, initial }) {
       current = false;
     };
   }, [period, view, refresh]);
-  async function save(action, fields = () => ({})) {
+  async function save(action, fields = () => ({}), rebuild = false) {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
     setError('');
     setNotice('');
+    const actor = getAuthUser()?.id;
     let payload;
     try {
       payload = fields();
@@ -809,11 +824,25 @@ function Workspace({ role, self, initial }) {
       if (action === 'profile') {
         const updated = await readPayroll(period, 'setup');
         const employee = confirmedSalary(updated, receipt, payload);
+        if (rebuild) {
+          try {
+            if (updated.run?.id !== data.run.id || updated.run.status !== data.run.status ||
+                actor !== getAuthUser()?.id || role !== getAuthUser()?.role || !updated.staff.filter(s => s.eligible).every(s => s.profile))
+              throw new Error('Payroll changed. Refresh before preparing.');
+            await writePayroll(updated, 'prepare');
+            setNotice(`Salary terms saved for ${employee.name}. Review the rebuilt draft before submitting.`);
+          } catch (error) {
+            setError('Salary terms saved. Draft rebuild unconfirmed. ' + formatError(error));
+          }
+          setView('run');
+          setRefresh(n => n + 1);
+          return;
+        }
         setData(updated);
         setNotice(`Salary terms saved for ${employee.name} from ${monthTitle(period)}.`);
         return;
       }
-      const next = { policy: 'setup', submit: 'approval', approve: 'payment', return: 'run' }[action];
+      const next = { policy: 'setup', submit: 'approval', approve: 'payment', return: ['setup', 'policy'].includes(view) ? view : 'run' }[action];
       if (next) setView(next);
       setNotice(action === 'policy' ? `Payroll policy enabled from ${monthTitle(period)}. You can now set up salaries.` : 'Changes saved.');
       setRefresh((n) => n + 1);

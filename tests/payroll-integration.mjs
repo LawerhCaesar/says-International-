@@ -85,6 +85,12 @@ try {
         ],
       };
     if (action === 'submit') workspace.run.status = 'submitted';
+    if (action === 'return') {
+      assert.equal(body.reason, 'Correct allowance');
+      assert.equal(body.run_id, workspace.run.id);
+      workspace.run.status = 'returned';
+      workspace.run.return_reason = body.reason;
+    }
     if (action === 'approve') workspace.run.status = 'approved';
     if (action === 'payment') {
       assert.equal(body.amount, 310000);
@@ -160,8 +166,21 @@ try {
   await click('Submit for approval');
   await page.getByText(/· Awaiting approval/).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Approve payroll' }).count(), 0);
+  await click('Salary setup');
+  await page.getByText(/A Head Admin must return/).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Return for editing'}).count(),0);
   await open('payroll-admin', 'head_admin');
-  await click('Approval');
+  await click('Salary setup');
+  await label('Reason for return').fill('Correct allowance');
+  await click('Return for editing');
+  await label('Employee').selectOption('staff-1');
+  await label('Description').fill('Travel');
+  await label('Reason for change').fill('Annual review');
+  await click('Save salary terms and rebuild draft');
+  await page.getByText(/· Draft/).waitFor();
+  assert.equal(workspace.run.lines[0].allowances[0].label, 'Travel');
+  await click('Submit for approval');
+  await page.getByText(/· Awaiting approval/).waitFor();
   await page.getByLabel(/I reviewed/).check();
   await page.locator('.pr-workspace').screenshot({ path: output + '/payroll-review.png' });
   await click('Approve payroll');

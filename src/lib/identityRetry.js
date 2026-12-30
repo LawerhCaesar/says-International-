@@ -8,6 +8,10 @@ const finance = endpoint => ['/finance/service-providers', '/finance/vouchers', 
 const announce = () => { if (typeof window !== 'undefined') window.dispatchEvent(new Event('says_retry_changed')); };
 const description = error => ({ status: error?.status || null, message: String(error?.message || 'Response was lost; database outcome unknown.').slice(0, 500), at: new Date().toISOString() });
 
+export function duplicateFeeReference(error) {
+  return error?.status === 409 && error.message === 'Transaction reference has already been recorded';
+}
+
 export async function listRetryOperations(endpoint, actor, storage = localStorage) {
   const slot = await slotFor(endpoint, actor);
   const records = JSON.parse(storage.getItem(slot) || '{}');
@@ -59,10 +63,16 @@ export async function identityRetry(endpoint, actor, payload, storage = localSto
       storage.setItem(slot, JSON.stringify(latest));
     },
     rejected(error) {
-      const confirmedNonWrite = [401, 403, 422].includes(error?.status);
+      const fee = endpoint === '/finance/receive-payment';
+      // Only release a legacy lock after the original explicit rejection AND
+      // a matching recovery lookup. A generic 404 or 409 proves nothing.
+      const reconciled = fee && duplicateFeeReference(record.firstFailure) &&
+        error?.status === 404 && error.message === 'No confirmed payment exists for this account, invoice, and key';
+      const confirmedNonWrite = [401, 403, 422].includes(error?.status) || (fee && duplicateFeeReference(error));
       const failure = description(error);
-      const uncertain = record.uncertain || !confirmedNonWrite;
+      const uncertain = !reconciled && (record.uncertain || !confirmedNonWrite);
       update({ ...record, state: uncertain ? 'pending' : 'rejected', uncertain, firstFailure: record.firstFailure || failure, lastFailure: failure });
+      return !uncertain;
     },
     complete() {
       update({ ...record, state: 'complete', uncertain: false });
