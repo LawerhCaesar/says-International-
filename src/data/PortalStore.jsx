@@ -2517,6 +2517,7 @@ export function PortalDataProvider({ children, enabled = false }) {
       const latest = body && mapScoreSheetEntry(body.entry || body.sheet || body.score_sheet || body);
       if (!mountedRef.current || !token || token !== getAuthToken()) throw new Error('Session changed.');
       if (!canApproveScore(latest) || latest.id !== (record.backendId || record.id)
+        || (expected && record.assessmentRecord && scoreReviewKey(latest) !== expected)
         || latest.score !== record.score || latest.updatedAt !== record.updatedAt
         || latest.decisionRevision !== record.decisionRevision) {
         throw new Error('This score has changed. Review the refreshed approval board.');
@@ -2527,13 +2528,21 @@ export function PortalDataProvider({ children, enabled = false }) {
           if (!isPublished(response) || (response.score_sheet_id && response.score_sheet_id !== record.backendId)) {
             throw new Error('The server did not confirm publication of this score. Refresh and check its status.');
           }
-        } else await api.updateResultStatus(id, { status: 'Approved' });
+        } else {
+          const response = await api.updateResultStatus(id, { status: 'Approved' });
+          if (!isPublished(response) || response.id !== id || response.success === false) {
+            throw new Error('Approval was not confirmed. Refresh and check the result.');
+          }
+        }
         setData(current => ({ ...current, results: current.results.map(r => r.id === id || r.backendId === id ? { ...r, status: 'Approved', declineNote: null } : r) }));
         return;
       }
       const authorKey = String(record?.teacherId || '').toLowerCase();
       const author = authorKey ? (dataRef.current.teacherDirectory || []).find(row => [row.id,row.userId,row.user_id,row.staffId,row.email].filter(Boolean).some(value => String(value).toLowerCase() === authorKey)) : null;
       const response = await api.updateResultStatus(record.backendId || record.id, { status: 'Declined', decline_note: note.trim() });
+      if (response?.status !== 'Declined' || response.id !== (record.backendId || record.id) || response.success === false) {
+        throw new Error('Decline was not confirmed. Refresh and check the result.');
+      }
       setData(current => ({ ...current, results: current.results.map(r => r.id === id || r.backendId === id ? { ...r, status: 'Declined', declineNote: note.trim() } : r) }));
       if (response?.notification?.id || response?.notification_id) return;
       if (!author?.email) return notificationIssue('Result declined and excluded from transcripts. Teacher message could not be sent because the saved author is not linked to a teacher email. Backend notification delivery is required.');

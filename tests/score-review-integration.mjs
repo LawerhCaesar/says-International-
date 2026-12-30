@@ -16,7 +16,7 @@ try {
     if (path.endsWith('/publish')) { published++; json = {status:'PUBLISHED'}; }
     await route.fulfill({json});
   });
-  await page.goto('http://127.0.0.1:5179/tests/store-harness.html?view=score-admin');
+  await page.goto((process.env.TEST_BASE_URL || 'http://127.0.0.1:5179')+'/tests/store-harness.html?view=score-admin');
   await page.evaluate(()=>{
     localStorage.setItem('says_admin_active_nav','Transcripts & Results');
     window.mountStore('head_admin', true, 'reviewer');

@@ -27,6 +27,7 @@ export default function BulkScoreReview({ selection, approve, decline, refresh, 
   const [note, setNote] = useState('');
   const [feedback, setFeedback] = useState(null);
   const dialog = useRef(null);
+  const session = useRef(null);
   const locked = useRef(false);
   const mounted = useRef(false);
   useEffect(() => {
@@ -36,11 +37,13 @@ export default function BulkScoreReview({ selection, approve, decline, refresh, 
   const all = pending.length > 0 && selected.length === pending.length;
   const open = declining => {
     setNote('');
-    setOperation({ declining, rows: selected, token: getAuthToken() });
+    session.current = getAuthToken();
+    setOperation({ declining, rows: selected });
     dialog.current.showModal();
   };
-  const changed = operation && (selected.length !== operation.rows.length ||
-    operation.rows.some(row => !selection.checked(row) || !selected.some(s => scoreReviewKey(s) === scoreReviewKey(row))));
+  const currentKeys = new Set(selected.map(scoreReviewKey));
+  const changed = operation && (currentKeys.size !== operation.rows.length ||
+    operation.rows.some(row => !currentKeys.has(scoreReviewKey(row))));
   async function confirm(event) {
     event.preventDefault();
     if (locked.current || changed || disabled || !selected.length || (operation.declining && !note.trim())) return;
@@ -48,7 +51,8 @@ export default function BulkScoreReview({ selection, approve, decline, refresh, 
     setBusy(true);
     dialog.current.close();
     setOperation(null);
-    const { rows, declining, token } = operation;
+    const { rows, declining } = operation;
+    const token = session.current;
     const current = () => mounted.current && token && token === getAuthToken();
     let saved = 0;
     const issues = [];
