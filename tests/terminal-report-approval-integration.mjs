@@ -32,7 +32,7 @@ await page.route('**/api/**', async route=>{
    assert.equal(url.searchParams.get('academic_year'),'2026/2027');
    assert.equal(url.searchParams.get('term'),'Term 1');
  }
- if(path==='/exams/registrations')data=[studentId,secondId].map(student_id=>({student_id,class_level:'Nursery 1',sub_class_level:'Nursery 1A',term:'Term 1',academic_year:'2026/2027',subjects:['Numeracy']}));
+ if(path==='/exams/registrations')data=[studentId,secondId].map(student_id=>({student_id,class_level:'Nursery 1',sub_class_level:'Nursery 1A',term:'Term 1',academic_year:'2026/2027',subjects:['Numeracy'],score_entry_ready:true,score_entry_subjects:['Numeracy'],score_entry_status:'ready'}));
  if(path==='/students') data=[student,{...student,id:secondId,student_id_code:'TEST-002',full_name:'Test Learner Two'}];
  if(path==='/academic/settings') data={academicYear:'2026/2027',academicTerm:'Term 1',classTestWeight:50,examWeight:50};
  if(path==='/academic/assessment-reports') {lastScope=Object.fromEntries(url.searchParams);data=deny?{detail:'Not assigned to this class'}:{reports:[]};status=deny?403:200;}
@@ -58,7 +58,7 @@ await page.route('**/api/**', async route=>{
  await route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
 });
 try {
- const harness='http://127.0.0.1:5179/tests/store-harness.html?enabled=1&view=';
+ const harness=(process.env.TEST_BASE_URL||'http://127.0.0.1:5179')+'/tests/store-harness.html?enabled=1&view=';
  await page.goto(harness+'scores');
  await page.evaluate(()=>window.mountStore('teacher',true,'teacher-test'));
  await page.waitForFunction(()=>window.testStore?.onboardedStudents.length===2);

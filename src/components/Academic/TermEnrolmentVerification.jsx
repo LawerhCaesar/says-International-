@@ -8,12 +8,12 @@ const fields=['academic_year','term','class_level','sub_class'];
 const labels=['Academic year','Academic term','Class level','Subclass'];
 const blank={academic_year:'',term:'',class_level:'',sub_class:''};
 
-export default function TermEnrolmentVerification({settings,scope,setScope,onExams,onOpen,onBack,refreshStore}) {
+export default function TermEnrolmentVerification({settings,scope,setScope,onExams,onOpen,onBack,refreshStore,setupVersion,initialTeacherMode=false,compact,onAllocate,onStaff,onSubjects}) {
   const [setup,setSetup]=useState(null);
   const [error,setError]=useState('');
   const [notice,setNotice]=useState(null);
   const [revision,setRevision]=useState(0);
-  const [teacherMode,setTeacherMode]=useState(false);
+  const [teacherMode,setTeacherMode]=useState(initialTeacherMode);
   const [loading,setLoading]=useState(false);
   const [data,setData]=useState(null);
   const reload=(message,failed)=>{
@@ -23,6 +23,7 @@ export default function TermEnrolmentVerification({settings,scope,setScope,onExa
   };
   useEffect(()=>{
     let current=true;
+    setData(null);setSetup(null);setError('');
     api.getReportSetup().then(result=>{
       if(!current)return;
       const options=setupOptions(result,blank);
@@ -34,7 +35,7 @@ export default function TermEnrolmentVerification({settings,scope,setScope,onExa
       setSetup(result);
     }).catch(err=>{if(current)setError(reviewError(err));});
     return ()=>{current=false;};
-  },[revision]);
+  },[revision,setupVersion]);
   useEffect(()=>{
     if(!setup || !fields.every(k=>scope[k]))return;
     const options=setupOptions(setup,scope);
@@ -42,14 +43,14 @@ export default function TermEnrolmentVerification({settings,scope,setScope,onExa
     let current=true;
     setLoading(true);
     const {academic_year,term}=scope;
-    Promise.allSettled([api.getEnrolmentReview(scope),api.getTeachingAssignments(),api.getExamRegistrations({academic_year,term})])
-      .then(([register,staff,exams])=>{
+    Promise.allSettled([api.getEnrolmentReview(scope),api.getTeachingAssignments(),api.getExamRegistrations(scope),api.getAllocationStaff()])
+      .then(([register,staff,exams,directory])=>{
         if(!current)return;
         if(register.status==='rejected')throw register.reason;
         const review=validateReview(register.value,scope,options);
         const teachers=staff.status==='fulfilled'?staff.value:null;
         const registrations=exams.status==='fulfilled'?extractExamRegistrations(exams.value):null;
-        setData({review,teachers,registrations,errors:[staff,exams].filter(x=>x.status==='rejected').map(x=>reviewError(x.reason))});
+        setData({review,teachers,registrations,profiles:directory.status==='fulfilled'?directory.value:null,errors:[staff,exams,directory].filter(x=>x.status==='rejected').map(x=>reviewError(x.reason))});
       }).catch(err=>{if(current)setError(reviewError(err));}).finally(()=>{if(current)setLoading(false);});
     return ()=>{current=false;};
   },[setup,scope]);
@@ -73,41 +74,58 @@ export default function TermEnrolmentVerification({settings,scope,setScope,onExa
         {choices[i].map(name=><option key={name}>{name}</option>)}
       </select>
     </label>)}</div>}
-    {onOpen && <button className="primary" onClick={onOpen}>Term Enrolment Verification</button>}
+    {compact && <div className="ter-actions"><button onClick={()=>onExams()}>Exam Registration</button><button onClick={()=>onExams('bulk')}>Bulk Exam Registration</button><button onClick={()=>onExams('roster')}>Registered Students</button></div>}
+    {onOpen && !compact && <button className="primary" onClick={onOpen}>Term Enrolment Verification</button>}
     {!error && (!setup || loading) && <p role="status">Loading academic records…</p>}
     {setup && !loading && !error && !data && <p>Select a configured period, class and subclass to review the signed register.</p>}
     {data && <>
       {data.errors.map((msg,i)=><p key={i} role="alert">{msg} <button onClick={()=>reload()}>Retry</button></p>)}
-      <Readiness {...{...data,setup,options,scope,onExams,onOpen,teacherMode,setTeacherMode,reload}}/>
+      <Readiness {...{...data,setup,options,scope,onExams,onOpen,teacherMode,setTeacherMode,reload,onAllocate,onStaff,onSubjects}}/>
       {!onOpen && <Register review={data.review} scope={scope} reload={reload}/>}
     </>}
   </section>;
 }
 
-function Readiness({setup,review,teachers,registrations,options,scope,onExams,onOpen,teacherMode,setTeacherMode,reload}) {
+function Readiness({profiles,setup,review,teachers,registrations,options,scope,onExams,onOpen,teacherMode,setTeacherMode,reload,onAllocate,onStaff,onSubjects}) {
   const forms=setup.form_assignments.filter(a=>a.period_id===review.period_id && a.class_id===review.class_catalog_id &&
     (!a.subclass_id || a.subclass_id===review.subclass_catalog_id));
   const names=new Set(options.active.filter(c=>c.kind==='subject').map(c=>c.name.toLowerCase()));
-  const activeForms=teachers?forms.filter(f=>teachers.some(t=>t.user_id===f.user_id)):forms;
-  const allocated=new Set(teachers?.filter(a=>a.user_id && a.class_level===scope.class_level && names.has(a.subject?.toLowerCase()))
-    .map(a=>a.subject.toLowerCase()));
+  const activeProfiles=profiles?.filter(p=>p.is_active!==false && !/inactive|offboard/i.test(p.status) && p.user_id);
+  const linked=activeProfiles?.filter(p=>forms.some(f=>f.user_id===p.user_id));
+  const allocated=new Set(activeProfiles?.flatMap(p=>p.teaching_assignments || [])
+    .filter(a=>a.class_level===scope.class_level && names.has(a.subject?.toLowerCase())).map(a=>a.subject.toLowerCase()));
   const registered=review.students.filter(s=>s.exam_registered);
   const verified=review.students.filter(s=>s.verification_status==='verified').length;
   const examRows=registrations?.filter(r=>r.academicYear===scope.academic_year && r.term===scope.term && sameSection(r.classLevel,r.subClass,scope) && registered.some(s=>s.student_id===r.studentId) && !/cancel|inactive|deleted|withdrawn|reject/i.test(r.status)) || [];
   const required=new Set(examRows.flatMap(r=>r.subjects.map(name=>name.toLowerCase())));
   const uncovered=[...required].filter(s=>!allocated.has(s));
   const withSubjects=new Set(examRows.filter(r=>r.subjects.length && r.subjects.every(s=>names.has(s.toLowerCase()))).map(r=>r.studentId));
+  const ready=profiles && registrations && linked.length && verified && verified===review.students.length &&
+    withSubjects.size===verified && required.size && !uncovered.length;
   return <>
     {!onOpen && <h3>Academic Setup Readiness</h3>}
     <div className="ter-grid">
+      <div><strong>{scope.class_level} · {scope.sub_class}</strong>
+        <p>{scope.academic_year} · {scope.term} · {review.students.length} learners in directory</p>
+        <button onClick={onOpen || (()=>document.getElementById('term-register')?.scrollIntoView())}>View Students</button></div>
       <div><strong>{verified} / {review.students.length} verified</strong><p>Term enrolment</p>
         <button onClick={onOpen || (()=>document.getElementById('term-register')?.scrollIntoView())}>Open Term Enrolment Verification</button></div>
-      <div><strong>{teachers?activeForms.length:'Unavailable'} active form assignments · {teachers?allocated.size:'Unavailable'} allocated subjects</strong>
-        <p>{teachers && registrations && uncovered.length?'Missing allocations or catalogue entries · '+uncovered.join(', '):'Check teacher and subject access separately.'}</p>
+      <div><strong>{forms.length} form assignments · {profiles?linked.length:'Unavailable'} active linked staff</strong>
+        <p>{linked?.map(p=>p.full_name || p.name).join(', ') || 'Check the assigned teacher’s staff account.'}</p>
+        <button onClick={onStaff}>View Staff</button>
         <button disabled={!teachers} onClick={()=>setTeacherMode(!teacherMode)}>{teacherMode?'Close Teacher Assignments':'Open Teacher Assignments'}</button></div>
+      <div><strong>{profiles?allocated.size:'Unavailable'} allocated subjects · {names.size} available</strong>
+        <p>{profiles && registrations && uncovered.length?'Missing allocations or catalogue entries · '+uncovered.join(', '):'Check teacher and subject access separately.'}</p>
+        {onAllocate && <button onClick={onAllocate}>Assign Subjects</button>}
+        <button onClick={onSubjects}>View Subjects</button></div>
       <div><strong>{registered.length} / {review.students.length} exam registered</strong>
         <p>{registrations?withSubjects.size+(withSubjects.size===1?' learner':' learners')+' with active subjects in this section':'Subject check unavailable'}</p>
-        <button onClick={onExams}>Open Exam Registration</button></div>
+        <button onClick={()=>onExams()}>Open Exam Registration</button>
+        <button onClick={()=>onExams('bulk')}>Register Selected Students</button>
+        <button onClick={()=>onExams('roster')}>View Register</button></div>
+      <div><strong>Teacher score entry · {ready?'Setup complete':'Pending review'}</strong>
+        <p>Confirm marking rights in the assigned teacher’s session.</p>
+        <button onClick={()=>reload()}>Review Setup</button></div>
     </div>
     {teacherMode && teachers && <TeacherAssignments {...{scope,setup,options,teachers}} onReload={reload}/>}
   </>;

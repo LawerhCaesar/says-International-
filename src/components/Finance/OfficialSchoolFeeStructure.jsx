@@ -850,14 +850,14 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
       const prev = map.get(matchKey);
       map.set(matchKey, prev ? { ...prev, ...s } : s);
     });
-    return Array.from(map.values());
+    return Array.from(map.values()).filter(student => student._source === 'roster' &&
+      !/inactive|withdraw|suspend|cancel|archived/i.test(student.status || ''));
   }, [onboardedStudents, studentFees]);
 
   // Live roster for the selected class — same set used for print, bulk post, and the billing table.
-  // Basic 4A includes Basic 4 / 4A / 4B so print pages and bulk post never drift by one student.
   const studentsForSelectedClass = useMemo(() => {
     return liveClassStudents
-      .filter((student) => studentMatchesSelectedClass(student, selectedSubLevel || selectedClassKey, { ignoreStream: true }))
+      .filter((student) => studentMatchesSelectedClass(student, selectedSubLevel || selectedClassKey))
       .sort((a, b) => getStudentFullName(a).localeCompare(getStudentFullName(b)));
   }, [liveClassStudents, selectedSubLevel, selectedClassKey]);
 
@@ -936,6 +936,30 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     setTimeout(() => setSuccessMsg(''), 3000);
   };
 
+  const postIncludedBills = async options => {
+    const targets = options.targetStudents.filter(student =>
+      !studentSavedBills(studentFees, student, periodForStudent(student)).some(fee =>
+        fee.term && Number(fee.billedAmount ?? fee.billed_amount) > 0 && !/cancel|void|revers/i.test(fee.status || '')));
+    const existing = options.targetStudents.length - targets.length;
+    const result = targets.length
+      ? await portalData.postAcademicBill({ ...options, verifyCatalogue: options.studentId ? "individual" : true, targetStudents: targets })
+      : { posted: 0, skipped: 0, failed: 0 };
+    const skipped = existing + (result.skipped || 0);
+    if (result.failed || result.reconciliationPending || !result.posted) {
+      const notice = [
+        result.reconciliationPending ? 'Ledger confirmation pending. Do not repost.' : (result.posted || 0) + ' bill(s) confirmed.',
+        skipped && skipped + ' already billed for this term. No duplicate posted.',
+        result.failed && result.failed + ' failed or awaiting reconciliation.',
+        result.errors?.[0] || (!skipped && !result.posted && 'No eligible students selected.'),
+      ].filter(Boolean).join(' ');
+      setPostBillSuccessData(null);
+      setSuccessMsg(notice);
+      alert(notice);
+      return null;
+    }
+    return { ...result, skipped };
+  };
+
   const handleBulkPostToClass = async () => {
     const studentsToBill = includedWholeClassForPrint.length > 0 ? includedWholeClassForPrint : includedStudentsForClass;
     if (studentsToBill.length === 0) {
@@ -944,33 +968,22 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
     }
 
     const optionalItemsToPost = []; // Add optional services later on the individual saved invoice.
-    const allItemsToPost = [...baseBillItems, ...optionalItemsToPost];
+    const allItemsToPost = sharedClassData.baseBill || [];
     const totalToPost = allItemsToPost.reduce((acc, i) => acc + Number(i.amount || 0), 0);
 
-    let persist = { posted: 0, failed: 0, errors: [] };
-    if (portalData?.postAcademicBill) {
-      persist = await portalData.postAcademicBill({
-        targetStudents: studentsToBill,
-        classLevel: selectedSubLevel,
-        items: allItemsToPost,
-        totalAmount: totalToPost,
-      }) || persist;
-    }
-
-    if (persist.failed || persist.reconciliationPending || (!persist.posted && !persist.skipped)) {
-      const notice = `${persist.posted || 0} bill(s) confirmed; ${persist.failed || 0} failed or awaiting reconciliation. ${persist.errors?.[0] || 'No bill was confirmed.'}`;
-      setPostBillSuccessData(null);
-      setSuccessMsg(notice);
-      alert(notice);
-      return;
-    }
-
+    const persist = await postIncludedBills({
+      targetStudents: studentsToBill,
+      classLevel: selectedSubLevel,
+      items: allItemsToPost,
+      totalAmount: totalToPost,
+    });
+    if (!persist) return;
     setPostBillSuccessData({
       totalAmount: totalToPost,
-      compulsoryCount: baseBillItems.length,
+      compulsoryCount: allItemsToPost.length,
       optionalCount: optionalItemsToPost.length,
-      scopeLabel: `Class ${selectedSubLevel} (${studentsToBill.length} Students)`,
-      affectedCount: studentsToBill.length,
+      scopeLabel: `Class ${selectedSubLevel} (${persist.posted} Students)`,
+      affectedCount: persist.posted,
       targetStudentName: '',
       targetClass: selectedSubLevel,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
@@ -979,7 +992,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
       databaseFailed: Number(persist.failed) || 0,
       databaseError: persist.errors?.[0] || '',
     });
-    setSuccessMsg(`⚡ Bulk Posted Academic Bill of GHS ${totalToPost.toFixed(2)} to ${studentsToBill.length} students in ${selectedSubLevel}${persist.posted ? ' and saved to the database' : ''}${persist.skipped ? ` (${persist.skipped} already billed for this term)` : ''}.`);
+    setSuccessMsg(`⚡ Bulk Posted Academic Bill of GHS ${totalToPost.toFixed(2)} to ${persist.posted} students in ${selectedSubLevel}${persist.posted ? ' and saved to the database' : ''}${persist.skipped ? ` (${persist.skipped} already billed for this term)` : ''}.`);
     setTimeout(() => setSuccessMsg(''), 7000);
   };
 
@@ -996,29 +1009,18 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
 
     const sFullName = getStudentFullName(studentToUse);
 
-    let persist = { posted: 0, failed: 0, errors: [] };
-    if (portalData?.postAcademicBill) {
-      persist = await portalData.postAcademicBill({
-        studentId: studentToUse.studentId || studentToUse.id,
-        studentName: sFullName,
-        targetStudents: [studentToUse],
-        classLevel: studentToUse.level || selectedSubLevel,
-        items: allItemsToPost,
-        totalAmount: totalToPost,
-      }) || persist;
-    }
-
-    if (persist.failed || persist.reconciliationPending || (!persist.posted && !persist.skipped)) {
-      const notice = `${persist.posted || 0} bill(s) confirmed; ${persist.failed || 0} failed or awaiting reconciliation. ${persist.errors?.[0] || 'No bill was confirmed.'}`;
-      setPostBillSuccessData(null);
-      setSuccessMsg(notice);
-      alert(notice);
-      return;
-    }
-
+    const persist = await postIncludedBills({
+      studentId: studentToUse.studentId || studentToUse.id,
+      studentName: sFullName,
+      targetStudents: [studentToUse],
+      classLevel: selectedSubLevel || studentToUse.level,
+      items: allItemsToPost,
+      totalAmount: totalToPost,
+    });
+    if (!persist) return;
     setPostBillSuccessData({
       totalAmount: totalToPost,
-      compulsoryCount: baseBillItems.length,
+      compulsoryCount: allItemsToPost.length,
       optionalCount: optionalItemsToPost.length,
       scopeLabel: sFullName,
       affectedCount: 1,
@@ -1308,39 +1310,26 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
       targetStudentsList = liveClassStudents || [];
     }
 
-    // Compute active items
+    const postingRates = postTargetScope === 'student' && studentToUse === preparingStudentBill ? activeClassData : sharedClassData;
     const optionalItemsToPost = []; // Add optional services later on the individual saved invoice.
 
-    const allItemsToPost = [...baseBillItems, ...optionalItemsToPost];
+    const allItemsToPost = postingRates.baseBill || [];
     const totalToPost = allItemsToPost.reduce((acc, i) => acc + Number(i.amount || 0), 0);
 
-    let persist = { posted: 0, failed: 0, errors: [] };
-    if (portalData?.postAcademicBill) {
-      persist = await portalData.postAcademicBill({
-        studentId: studentToUse?.studentId || studentToUse?.id || null,
-        studentName: studentToUse ? getStudentFullName(studentToUse) : null,
-        targetStudents: targetStudentsList,
-        classLevel: selectedPostingClass || selectedSubLevel || `${activeCategoryObj.name} · ${selectedSubLevel}`,
-        items: allItemsToPost,
-        totalAmount: totalToPost,
-      }) || persist;
-    }
-
-    const affectedCount = targetStudentsList.length > 0 ? targetStudentsList.length : 1;
-    const finalScopeText = scopeLabel || (studentToUse ? getStudentFullName(studentToUse) : 'All Students');
-
-    // Trigger Foremost Layer Success Banner/Dialog Box (Requirement 2)
-    if (persist.failed || persist.reconciliationPending || (!persist.posted && !persist.skipped)) {
-      const notice = `${persist.posted || 0} bill(s) confirmed; ${persist.failed || 0} failed or awaiting reconciliation. ${persist.errors?.[0] || 'No bill was confirmed.'}`;
-      setPostBillSuccessData(null);
-      setSuccessMsg(notice);
-      alert(notice);
-      return;
-    }
-
+    const persist = await postIncludedBills({
+      studentId: postTargetScope === 'student' ? studentToUse?.studentId || studentToUse?.id : null,
+      studentName: studentToUse ? getStudentFullName(studentToUse) : null,
+      targetStudents: targetStudentsList,
+      classLevel: postTargetScope === 'subclass' ? selectedPostingSubClass : postTargetScope === 'class' ? selectedPostingClass : selectedSubLevel,
+      items: allItemsToPost,
+      totalAmount: totalToPost,
+    });
+    if (!persist) return;
+    const affectedCount = persist.posted;
+    const finalScopeText = scopeLabel || 'Selected students';
     setPostBillSuccessData({
       totalAmount: totalToPost,
-      compulsoryCount: baseBillItems.length,
+      compulsoryCount: allItemsToPost.length,
       optionalCount: optionalItemsToPost.length,
       scopeLabel: finalScopeText,
       affectedCount,
@@ -1353,7 +1342,7 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
       databaseFailed: Number(persist.failed) || 0,
       databaseError: persist.errors?.[0] || '',
     });
-    setSuccessMsg(`⚡ Successfully posted Academic Bill of GHS ${totalToPost.toFixed(2)} (${baseBillItems.length} compulsory + ${optionalItemsToPost.length} optional) to ${finalScopeText} (${affectedCount} student accounts)${persist.posted ? ' and saved to the database' : ''}.`);
+    setSuccessMsg(`⚡ Successfully posted Academic Bill of GHS ${totalToPost.toFixed(2)} (${allItemsToPost.length} compulsory + ${optionalItemsToPost.length} optional) to ${finalScopeText} (${affectedCount} student accounts)${persist.posted ? ' and saved to the database' : ''}.`);
     setIsPostingModalOpen(false);
     setPreparingStudentBill(null); // Close child modal so the foremost success dialog box is unobstructed
     setSelectedPostingStudent(null);
@@ -1692,12 +1681,6 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
             <Send size={14} /> Advanced Post Dialog
           </button>
         </div>
-      </div>
-
-      <div className="no-print">
-        <FeeTemplateSync academicYear={periodForStudent().academicYear} academicTerm={periodForStudent().term}
-          feeSchedule={feeSchedule} stationerySchedule={stationerySchedule}
-          onLoaded={saved=>{setSharedFeeSchedule(saved.feeSchedule);setStationerySchedule(saved.stationerySchedule);}} />
       </div>
 
       {/* ── TWO-TIERED CLASS & GRADE LEVEL HIERARCHY SELECTOR BAR ── */}
@@ -2585,6 +2568,9 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
       {/* ══════════════════════════════════════════════════════════════════ */}
       {activeBillingView === 'master_schedule' && (
         <div className="animate-fade-up">
+          <FeeTemplateSync key={selectedClassKey + periodLabel()} {...periodForStudent()}
+            academicTerm={periodForStudent().term} classKey={selectedClassKey} rates={sharedClassData}
+            onLoaded={rates => setSharedFeeSchedule(prev => ({ ...prev, [selectedClassKey]: rates }))} />
           {/* Optional Bills Quick-Add Bar */}
           <div className="no-print" style={{
             background: '#f8fafc',
@@ -2675,7 +2661,25 @@ export default function OfficialSchoolFeeStructure({ onOpenSimsModal, adminRole 
               <tbody>
                 {baseBillItems.map((item, i) => (
                   <tr key={i}>
-                    <td style={{ fontWeight: 700, color: 'var(--gray-800)' }}>{item.details}</td>
+                    <td style={{ fontWeight: 700, color: 'var(--gray-800)' }}>{item.details}
+                      <label className="no-print" style={{display:'block',fontWeight:400}}>
+                        Income account code{' '}
+                        <input value={item.accountCode || item.account_code || ''}
+                          placeholder={item.accountName || item.account_name || item.billAccount || item.accountId || item.account_id || 'Enter saved code'}
+                          onChange={event => {
+                            const code = event.target.value;
+                            setSharedFeeSchedule(prev => ({ ...prev, [selectedClassKey]: { ...sharedClassData,
+                              baseBill: baseBillItems.map((line, index) => {
+                                if (index !== i) return line;
+                                const updated = { ...line };
+                                for (const key of ['accountId','account_id','accountName','account_name','billAccount','accountCode','account_code']) delete updated[key];
+                                if (code.trim()) updated.accountCode = code.trim();
+                                return updated;
+                              }),
+                            }}));
+                          }} />
+                      </label>
+                    </td>
                     <td style={{ textAlign: 'right' }}>
                       <input
                         type="number"

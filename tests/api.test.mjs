@@ -209,9 +209,9 @@ test('missing catalogue IDs and invalid amounts never submit; duplicate response
     items:[{details:'Tuition',amount:100}],totalAmount:100,dueDate:'2027-01-01'};
   await assert.rejects(api.postStudentAcademicBill(bill),/saved catalogue ID/);
   assert.equal(writes,0);
-  const failed=await api.persistPostedAcademicBills({students:[{id:bill.studentId,level:'Basic 1',billingAcademicYear:'2026/2027',billingTerm:'Term 1'}],
-    items:[{id:'saved',details:'Tuition',amount:NaN}],totalAmount:100});
-  assert.equal(failed.posted,0);assert.equal(writes,0);
+  await assert.rejects(api.persistPostedAcademicBills({students:[{id:bill.studentId,level:'Basic 1',billingAcademicYear:'2026/2027',billingTerm:'Term 1'}],
+    items:[{id:'saved',details:'Tuition',amount:NaN}],totalAmount:100}), /valid non-negative amount/);
+  assert.equal(writes,0);
   const conflict=await api.persistPostedAcademicBills({students:[{id:bill.studentId,level:'Basic 1',billingAcademicYear:'2026/2027',billingTerm:'Term 1'}],
     items:[{id:'saved',details:'Tuition',amount:100}],totalAmount:100});
   assert.equal(conflict.posted,0);assert.equal(conflict.failed,1);assert.equal(writes,1);
@@ -591,4 +591,58 @@ test('UAC create and edit reject missing or invalid phone before making requests
   await api.createUserAccount({fullName:'Test User', email:'user@example.test', phone:'024 111 2222'});
   await api.updateUserAccount('test-user',{phone:'+233 24 111 2222'});
   assert.equal(calls,2);
+});
+
+test('single then overlapping bulk uses saved item IDs, skips only duplicate invoices and keeps other conflicts visible', async () => {
+  const students = [1,2,3].map(n => ({studentId:'S' + n,level:'Basic 1',classSection:'A'}));
+  const posted = new Set();
+  let reads = 0;
+  const requests = [];
+  const items = [{details:'Feeding',amount:25},{details:'Stationery',amount:5.25}];
+  globalThis.fetch = async (url, opts) => {
+    if (url.includes('/fee-templates?')) {
+      reads++;
+      return json({academicYear:'2026/2027',academicTerm:'Term 1',version:1,stationerySchedule:[],
+        feeSchedule:{'Basic 1A':{baseBill:items.map((item,i)=>({...item,id:'fee'+i})),optionalBills:[]}}});
+    }
+    if (!url.endsWith('/finance/bills/student')) return json(students);
+    const bill = JSON.parse(opts.body);
+    requests.push(bill);
+    if (bill.student_id === 'S3') return json({detail:'An existing fee ledger must be reconciled before issuing an accrual invoice'},409);
+    if (posted.has(bill.student_id)) return json({detail:'Bill for student S1 (2026/2027 Term 1) already exists (Invoice: INV-1)'},409);
+    posted.add(bill.student_id);
+    return json({bill_id:'bill-'+bill.student_id,fee_id:'ledger-'+bill.student_id,total_billed:30.25});
+  };
+  const post = targets => api.persistPostedAcademicBills({students:targets,items,academicYear:'2026/2027',term:'Term 1',verifyCatalogue:true});
+  assert.equal((await post([students[0]])).posted,1);
+  const bulk = await post([...students,students[1]]);
+  assert.deepEqual([bulk.posted,bulk.skipped,bulk.failed],[1,1,1]);
+  assert.match(bulk.errors[0],/reconciled/);
+  assert.deepEqual(bulk.billIds,['ledger-S2']);
+  assert.equal(reads,2);
+  assert.equal(requests.length,4);
+  for (const body of requests) {
+    assert.equal(body.class_level,'Basic 1A');
+    assert.deepEqual(body.items_breakdown,items.map((item,i)=>({...item,is_optional:false,catalog_item_id:'fee'+i})));
+    assert.deepEqual(body.optional_services,[]);
+    assert.equal(body.total_payable,30.25);
+  }
+});
+
+test('concurrent bill submissions send one request, and invalid amounts cannot post', async () => {
+  let count = 0;
+  globalThis.fetch = async () => { count++; return json({bill_id:'B',total_billed:20}); };
+  const bill = {studentId:'S1',academicYear:'2026/2027',term:'Term 1',items:[{id:'saved-tuition',details:'Tuition',amount:20}]};
+  const results = await Promise.allSettled([api.postStudentAcademicBill(bill),api.postStudentAcademicBill(bill)]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  await assert.rejects(api.persistPostedAcademicBills({items:[{details:'Fee',amount:1.555}]}),/two decimal/);
+  assert.equal(count,1);
+});
+
+test('sub admins cannot submit teaching allocations', async () => {
+  setAuthUser({role:'sub_admin',id:'assistant'});
+  let calls=0;
+  globalThis.fetch=async()=>{calls++;return json({});};
+  await assert.rejects(api.setStaffAllocations('staff',[],[],'teacher'),{status:403});
+  assert.equal(calls,0);
 });

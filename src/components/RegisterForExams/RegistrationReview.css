@@ -1,0 +1,20 @@
+.exam-review { z-index:11000; background:#0f172ac9; color:#17263b; }
+.exam-review > section { background:white; width:min(700px,100%); border-radius:16px; padding:24px; }
+.exam-review dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; padding:16px; background:#edf6f6; border-radius:10px; }
+.exam-review dd { margin:0; font-weight:bold; }
+.exam-review ol { max-height:30vh; overflow:auto; padding-left:28px; }
+.exam-review li,.exam-review p,.exam-review h3 { margin:8px 0; }
+.exam-review footer { display:flex; justify-content:flex-end; gap:8px; margin-top:16px; }
+.exam-review button,.exam-bulk button { padding:8px 12px; border:0; border-radius:6px; background:#e2e8f0; color:#14253d; cursor:pointer; }
+.exam-review footer button:last-child { background:#047857; color:white; }
+.exam-review button:disabled,.exam-bulk button:disabled { opacity:.55; cursor:not-allowed; }
+.exam-bulk fieldset { border:0; padding:0; min-width:0; }
+.exam-bulk table { width:100%; text-align:left; border-collapse:collapse; color:white; }
+.exam-bulk td,.exam-bulk th { padding:9px; border-bottom:1px solid #334155; }
+.exam-passes article { margin:16px 0; padding:20px; border:1px solid #64748b; break-inside:avoid; }
+@media print {
+  body:has(.exam-passes) > :not(.exam-passes), .exam-passes footer { display:none!important; }
+  .exam-passes,.exam-passes > section { display:block!important; position:static!important; width:100%!important; height:auto!important; max-height:none!important; overflow:visible!important; padding:0!important; background:white!important; }
+  .exam-passes, .exam-passes * { visibility:visible!important; }
+  .exam-passes article + article { break-before:page; }
+}

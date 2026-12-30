@@ -55,13 +55,28 @@ export function hasRegistration(registrations, scope, student) {
   return registrations.some(row => matchesRegistration(row, scope, student) && row.subjects?.length);
 }
 
-export function registeredForSubject(registrations, scope, student) {
-  return registrations.some(row => matchesRegistration(row, scope, student)
-    && row.subjects?.some(subject => text(subject) === text(scope.subject)));
+function eligibleSubjects(row) {
+  const names = row.subjects || [];
+  if (row.scoreEntryReady === false || (row.scoreEntryStatus && text(row.scoreEntryStatus) !== 'ready')) return [];
+  if (row.scoreEntrySubjects === undefined) return row.scoreEntryReady === undefined && !row.scoreEntryStatus ? names : [];
+  if (!Array.isArray(row.scoreEntrySubjects)) return [];
+  const eligible = row.scoreEntrySubjects.map(text);
+  return names.filter(name => eligible.includes(text(name)));
 }
 
-export function scoreSubjects({subjects = [], teachingAssignments = [], examRegistrations = [], syncErrors, showingCachedData}, user, scope = {}, student) {
+export function registeredForSubject(registrations, scope, student) {
+  return registrations.some(row => matchesRegistration(row, scope, student)
+    && eligibleSubjects(row).some(subject => text(subject) === text(scope.subject)));
+}
+
+export function scoreSubjects({teacherScope = false, subjects = [], teachingAssignments = [], examRegistrations = [], syncErrors, showingCachedData}, user, scope = {}, student) {
   const teacher = scope.requireRegistration || portalForRole(user.role) === 'teacher';
+  if (teacherScope) {
+    if (syncErrors?.examRegsRes || !scope.classLevel || !scope.year || !scope.term) return [];
+    const matches=examRegistrations.filter(row=>matchesRegistration(row,scope,student));
+    if (student && matches.length!==1) return [];
+    return [...new Set(matches.flatMap(eligibleSubjects))];
+  }
   if (teacher && (!scope.classLevel || !scope.year || !scope.term || showingCachedData
     || syncErrors?.examRegsRes || syncErrors?.subjectsRes || syncErrors?.teachingAssignmentsRes)) return [];
   const ids = [user.id,user.userId,user.user_id,user.staff_id,user.staffId,user.staff_code,user.email].filter(Boolean).map(text);
@@ -76,13 +91,7 @@ export function scoreSubjects({subjects = [], teachingAssignments = [], examRegi
   }).map(text);
   const registrations = examRegistrations.filter(row => matchesRegistration(row, scope, student));
   const registered = new Set(registrations.flatMap(row => {
-    const names = row.subjects || [];
-    if (!teacher) return names;
-    if (row.scoreEntryReady === false || (row.scoreEntryStatus && row.scoreEntryStatus !== 'ready')) return [];
-    if (row.scoreEntrySubjects === undefined) return names;
-    if (!Array.isArray(row.scoreEntrySubjects)) return [];
-    const eligible = row.scoreEntrySubjects.map(text);
-    return names.filter(name => eligible.includes(text(name)));
+    return teacher ? eligibleSubjects(row) : row.subjects || [];
   }).map(text));
   const restrict = own.some(row => row.allocatedSubject || row.subjects?.length);
   return subjects.filter(name => (!restrict || assigned.includes(text(name)))

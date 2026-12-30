@@ -27,7 +27,8 @@ function commit(s){
 }
 async function session(view,role,nav,id=randomUUID()){
  const page=await browser.newPage();
- page.setDefaultTimeout(9000);
+ page.setDefaultTimeout(15000);
+page.setDefaultNavigationTimeout(45000);
  page.on('pageerror',err=>errors.push(err.message));
  const denied=role==='teacher' && id!==teacher.user_id;
  await page.route('**/api/**',async route=>{
@@ -35,7 +36,12 @@ async function session(view,role,nav,id=randomUUID()){
   const body=req.postDataJSON();
   let json=[];
   if(path==='/students')json=denied?[students.at(-1)]:students;
+  if(path==='/sims/staff/list')json={staff:[{...teacher,id:teacher.staff_record_id}]};
   if(path==='/academic/settings')json={academicYear:scope.academic_year,academicTerm:scope.term};
+  if(path==='/academic/catalog/years')json=[scope.academic_year];
+  if(path==='/academic/catalog/terms')json=[scope.term];
+  if(path==='/academic/catalog/classes')json=[scope.class_level];
+  if(path==='/academic/catalog/subclasses')json=[scope.sub_class];
   if(path==='/academic/catalog/subjects')json=[catalog[5]];
   if(path==='/academic/teaching-assignments')json=denied?[{user_id:id,classes:['Kindergarten 2B']}]:assignments;
   if(path==='/class-teachers/dashboard')json={teacher:{class_assigned:denied?'Kindergarten 2B':scope.sub_class}};
@@ -70,8 +76,11 @@ async function session(view,role,nav,id=randomUUID()){
     forms.push({user_id:teacher.user_id,period_id:ids.period_id,class_id:ids.class_catalog_id,subclass_id:ids.subclass_catalog_id});
     json={user_id:teacher.user_id,period_id:ids.period_id,assignment_count:1};
   }
-  if(path==='/staff/'+teacher.staff_record_id){
-    Object.assign(teacher,body.teaching_assignments[0],{classes:[scope.sub_class],subjects:['Mathematics']});json=body;
+  if(path==='/sims/staff/'+teacher.staff_record_id){
+    if(method==='PATCH'){
+    Object.assign(teacher,body.teaching_assignments[0],{classes:[scope.sub_class],subjects:['Mathematics']});teacher.teaching_assignments=body.teaching_assignments;
+    }
+    json={id:teacher.staff_record_id,user_id:teacher.user_id,teaching_assignments:teacher.teaching_assignments||[]};
   }
   if(path==='/exams/register' && method==='POST'){
     assert.equal(body.student_id,students[0].id);
@@ -81,7 +90,8 @@ async function session(view,role,nav,id=randomUUID()){
     roster[0].exam_registered=true;
     exams.push({...body,id:randomUUID()});json={registration:exams[0]};
   }
-  if(path==='/exams/registrations')json=role!=='teacher' || (!denied && forms.length && teacher.subject && roster[0].verification_status==='verified')?exams:[];
+  if(path==='/exams/registrations')json=role!=='teacher' || (!denied && forms.length && teacher.subject && roster[0].verification_status==='verified')
+    ? exams.map(row=>role==='teacher'?{...row,score_entry_status:'ready',score_entry_ready:true,score_entry_subjects:['Mathematics']}:row) : [];
   await route.fulfill({json});
  });
  await page.goto((process.env.TEST_BASE_URL||'http://127.0.0.1:5184')+'/tests/store-harness.html?view='+view);

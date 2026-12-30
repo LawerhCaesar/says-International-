@@ -1,3 +1,8 @@
+import { RegistrationReview, HallPasses } from './RegistrationReview';
+import {sameSection} from '../../lib/enrolmentReview';
+import { useBulkRegister, useExamCatalogue } from './useBulkRegister';
+import { bulkPayload, examError } from '../../lib/examAllocation';
+import { api, getAuthUser } from '../../services/api';
 import { usePeriodRegistrations } from '../../data/usePeriodRegistrations';
 import SchoolPrintHeader from '../School/SchoolPrintHeader';
 import SchoolContactDetails from '../School/SchoolContactDetails';
@@ -53,7 +58,7 @@ const EXAM_CENTERS = [
   'Junior High Pavilion'
 ];
 
-export default function RegisterForExamsForm({ setM, students: propStudents, assignedClasses, initialTarget, onRegistered, onVerification }) {
+export default function RegisterForExamsForm({ setM, students: propStudents, assignedClasses, initialTarget, onRegistered, onVerification, onScopeChange }) {
   const {
     academicSettings,
     onboardedStudents,
@@ -70,7 +75,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
   const { levels, sections } = examClasses(assignedClasses, allStudents, classLevels);
 
 
-  const [activeTab, setActiveTab] = useState('individual'); // 'individual' | 'bulk' | 'roster'
+  const [activeTab, setActiveTab] = useState(initialTarget?.tab || 'individual'); // 'individual' | 'bulk' | 'roster'
   const [isPrintingRoster, setIsPrintingRoster] = useState(false);
 
   // Individual Registration State
@@ -81,10 +86,10 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
   const indivYear = indivYearChoice || academicSettings?.academicYear || '';
   const [indivTermChoice, setIndivTerm] = useState(initialTarget?.term || '');
   const indivTerm = indivTermChoice || academicSettings?.academicTerm || '';
-  const [bulkYearChoice, setBulkYear] = useState(initialTarget?.year || '');
-  const bulkYear = bulkYearChoice || academicSettings?.academicYear || '';
-  const [bulkTermChoice, setBulkTerm] = useState(initialTarget?.term || '');
-  const bulkTerm = bulkTermChoice || academicSettings?.academicTerm || '';
+  const catalogue=useExamCatalogue(true);
+  const bulkYear=catalogue.years?.includes(indivYear)?indivYear:'';
+  const bulkTerm=catalogue.terms?.includes(indivTerm)?indivTerm:'';
+  const setBulkYear=setIndivYear, setBulkTerm=setIndivTerm;
   const registrations = usePeriodRegistrations({ academicSettings, examRegistrations, syncErrors },
     activeTab === 'bulk' ? bulkYear : indivYear, activeTab === 'bulk' ? bulkTerm : indivTerm, true, { fresh: true });
   const currentRegistrations = registrations.rows;
@@ -149,18 +154,32 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
 
   // Bulk Registration State
   const [requestedClass, setBulkClass] = useState(initialTarget?.classLevel || '');
-  const bulkClass = levels.includes(requestedClass) ? requestedClass : levels[0] || '';
+  const bulkLevels=(catalogue.classes || []).map(c=>c.name).filter(name=>!assignedClasses || levels.includes(name));
+  const bulkClass=bulkLevels.includes(requestedClass)?requestedClass:bulkLevels[0] || '';
+  const allowedSections=(catalogue.classes?.find(c=>c.name===bulkClass)?.sections || [])
+    .filter(name=>!assignedClasses || sections(bulkClass).includes(name));
   const [bulkSection, setBulkSection] = useState(initialTarget?.subClass || 'All');
   const [bulkExamType, setBulkExamType] = useState(EXAM_TYPES[0]);
   const [bulkCenter, setBulkCenter] = useState(EXAM_CENTERS[0]);
-  // Bulk starts with all subjects pre-selected
-  const [bulkSelection, setBulkSubjects] = useState(null);
-  const bulkSubjects = allSubjects.filter(name => !bulkSelection || bulkSelection.includes(name));
-  const [bulkPrefix, setBulkPrefix] = useState('EXAM-2026-');
+  const register = useBulkRegister(activeTab==='bulk' && !!catalogue.classes,bulkYear,bulkTerm,bulkClass,bulkSection,allowedSections);
+  const [subjectSearch,setSubjectSearch]=useState('');
+  const [review,setReview]=useState(null);
+  const [printingBatch,setPrintingBatch]=useState(false);
+  const activeSubjects=catalogue.subjects || [];
+  const [bulkSelection, setBulkSubjects] = useState([]);
+  const bulkSubjects = activeSubjects.filter(name=>bulkSelection.includes(name));
   const [selectedBulkStudents, setSelectedBulkStudents] = useState([]);
+  const [pending, setPending] = useState(null);
+  const [posting, setPosting] = useState(false);
+  const lock = React.useRef(false);
+  React.useEffect(() => {
+    setSelectedBulkStudents([]);
+    setBulkSubjects([]);
+  }, [register.key]);
 
   // Roster Filter State
-  const [rosterClassFilter, setRosterClassFilter] = useState('All');
+  const [rosterClassFilter, setRosterClassFilter] = useState(initialTarget?.classLevel || 'All');
+  const [rosterSectionFilter,setRosterSectionFilter]=useState(initialTarget?.subClass || 'All');
   const [rosterSearch, setRosterSearch] = useState('');
   const [printingPass, setPrintingPass] = useState(null);
 
@@ -201,7 +220,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
   };
 
   // Add a new subject to the shared pool and database
-  const addSubjectToPool = async (forBulk = false) => {
+  const addSubjectToPool = async () => {
     if (subjectSaveLock.current) return;
     const trimmed = newSubjectInput.trim();
     if (!trimmed) return;
@@ -218,12 +237,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
       return;
     } finally { subjectSaveLock.current = false; }
     setHiddenSubjects(current => current.filter(name => name !== trimmed));
-    // Auto-select the new subject in whichever tab added it
-    if (forBulk) {
-      setBulkSubjects(prev => prev && [...prev, trimmed]);
-    } else {
-      setSelectedSubjects(prev => prev && [...prev, trimmed]);
-    }
+    setSelectedSubjects(prev => prev && [...prev, trimmed]);
     setNewSubjectInput('');
   };
 
@@ -231,7 +245,6 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
   const removeSubjectFromPool = (sub) => {
     setHiddenSubjects(prev => [...prev, sub]);
     setSelectedSubjects(prev => prev?.filter(s => s !== sub));
-    setBulkSubjects(prev => prev?.filter(s => s !== sub));
   };
 
   // Submit Individual Registration
@@ -242,6 +255,9 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
     if (!selectedStudentId) {
       alert('Please select a student to register.');
       return;
+    }
+    if (!catalogue.years?.includes(indivYear) || !catalogue.terms?.includes(indivTerm)) {
+      setRegistrationError('Choose an active academic year and term before registering.'); return;
     }
     const stu = allStudents.find(s => s.id === selectedStudentId || s.studentId === selectedStudentId);
     if (!stu) {
@@ -285,64 +301,56 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
     setIndivNotes('');
   };
 
-  // Bulk Class Students
-  const classStudents = allStudents.filter(s => studentInAssignedClass(s, bulkClass) &&
-    (bulkSection === 'All' || studentInAssignedClass(s, bulkSection)));
-
-  // Submit Bulk Class Registration
-  const handleBulkSubmit = async (e) => {
-    setRegistrationError('');
-    setNotice('');
-    if (e) e.preventDefault();
-    if (classStudents.length === 0) {
-      alert(`No enrolled students found in class ${bulkClass}.`);
+  const eligible = register.rows.filter(row=>!row.blocked);
+  const selected = eligible.filter(row=>selectedBulkStudents.includes(row.studentUuid));
+  const canSubmit = !posting && !pending && selected.length > 0 && selected.length <= 1000
+    && bulkSubjects.length > 0 && bulkSubjects.length <= 30;
+  async function submitBatch(action) {
+    if (lock.current) return;
+    if (!action.actor || action.actor !== getAuthUser()?.id) {
+      setRegistrationError('Sign in with the original account to retry.');
       return;
     }
-    if (bulkSubjects.length === 0) {
-      alert('Please select at least one examination subject for the class.');
-      return;
-    }
-
-    const studentsToRegister = classStudents.map((stu, idx) => {
-      const cleanLevel = (bulkClass || 'CLASS').replace(/\s+/g, '').toUpperCase();
-      const numStr = String(idx + 1).padStart(3, '0');
-      const studentUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(stu.id)
-        ? stu.id
-        : (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(stu.studentId) ? stu.studentId : '');
-      return {
-        id: studentUuid,
-        studentUuid,
-        studentId: stu.studentId || stu.id,
-        studentName: stu.fullName,
-        subClass: rosterSection(stu),
-        gender: stu.gender || stu.sex || '',
-        indexNumber: `${bulkPrefix}${cleanLevel}-${numStr}`
-      };
-    });
-
+    lock.current = true;
+    setPosting(true); setNotice(''); setRegistrationError('');
     try {
-      await registerClassExams({
-          classLevel: bulkClass,
-          subClass: bulkSection !== 'All' ? bulkSection : studentsToRegister.every(s => s.subClass === studentsToRegister[0]?.subClass)
-            ? studentsToRegister[0]?.subClass : '',
-          academicYear: bulkYear,
-          term: bulkTerm,
-          examType: bulkExamType,
-          examCenter: bulkCenter,
-          subjects: bulkSubjects,
-          students: studentsToRegister
-      });
+      const confirmed=await registerClassExams(action.input);
+      setRosterClassFilter(action.input.classLevel);
+      setRosterSectionFilter(new Set(confirmed.map(row=>row.subClass)).size===1?confirmed[0].subClass:'All');
+      setSelectedBulkStudents([]); setBulkSubjects([]); setSubjectSearch(''); setRosterSearch('');
+      setPending(null);
+      const {academicYear,term,classLevel}=action.input;
+      const sections=[...new Set(confirmed.map(row=>row.subClass))];
+      const reviews=await Promise.allSettled(sections.map(sub_class=>api.getEnrolmentReview({
+        academic_year:academicYear,term,class_level:classLevel,sub_class
+      })));
+      if (reviews.some(result=>result.status==='rejected'))
+        setRegistrationError('Registration saved. Refresh term enrolments to check the latest status.');
+      setNotice('Confirmed ' + action.input.students.length + ' registrations in the current register.');
+      setIndivYear(action.input.academicYear);
+      setIndivTerm(action.input.term);
+      setActiveTab('roster');
     } catch (err) {
-      setRegistrationError(err?.message || 'The database did not save this class exam registration.');
-      return;
+      const uncertain = err.code==='NETWORK_RESPONSE_UNAVAILABLE' || err.status>=500 || /timed out|invalid JSON|did not confirm this operation/i.test(err.message);
+      setPending(uncertain ? action : null);
+      setRegistrationError(examError(err));
+      if ([409,422].includes(err.status)) catalogue.reload();
+    } finally {
+      register.reload();
+      registrations.retry();
+      setPosting(false);
+      lock.current = false;
     }
-
-    setNotice(`Registered ${studentsToRegister.length} candidates in ${bulkClass} in the database.`);
-    setTimeout(() => setNotice(''), 6000);
-    setIndivYear(bulkYear);
-    setIndivTerm(bulkTerm);
-    setActiveTab('roster');
-  };
+  }
+  function handleBulkSubmit(event) {
+    event.preventDefault();
+    if (!canSubmit) return;
+    const input = {classLevel:bulkClass, academicYear:bulkYear, term:bulkTerm, examType:bulkExamType,
+      examCenter:bulkCenter, subjects:bulkSubjects, students:selected};
+    try { bulkPayload(input); }
+    catch (err) { setRegistrationError(err.message); return; }
+    setReview({actor:getAuthUser()?.id,input});
+  }
 
   // Filtered Roster
   const filteredRoster = currentRegistrations.filter(r => {
@@ -364,15 +372,40 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
       candidateSubClass.toLowerCase().includes(rosterSearch.toLowerCase()) ||
       rawGender.toLowerCase().includes(rosterSearch.toLowerCase());
 
-    return matchesClass && matchesSearch;
+    return matchesClass && matchesSearch && (rosterSectionFilter==='All' ||
+      sameSection(r.classLevel,r.subClass,{class_level:rosterClassFilter,sub_class:rosterSectionFilter}));
   });
 
+  const contextClass=activeTab==='bulk'?bulkClass:activeTab==='roster'?rosterClassFilter:indivClassFilter;
+  const contextSection=activeTab==='bulk'?bulkSection:activeTab==='roster'?rosterSectionFilter:indivSubClassFilter;
+  React.useEffect(()=>{
+    if (!contextClass || !indivYear || !indivTerm) return;
+    onScopeChange?.({academic_year:indivYear,term:indivTerm,class_level:contextClass==='All'?'':contextClass,
+      sub_class:contextSection==='All'?'':contextSection});
+  },[onScopeChange,contextClass,contextSection,indivYear,indivTerm]);
+  const printable=filteredRoster.filter(r=>r.indexNumber && !/cancel|inactive|reject|deleted|withdraw/i.test(r.status));
+  function switchTab(tab) {
+    const level=activeTab==='bulk'?bulkClass:activeTab==='roster'?rosterClassFilter:indivClassFilter;
+    const section=activeTab==='bulk'?bulkSection:activeTab==='roster'?rosterSectionFilter:indivSubClassFilter;
+    if (level && level!=='All') {
+      setBulkClass(level); setBulkSection(section);
+      setIndivClassFilter(level); setIndivSubClassFilter(section);
+      setRosterClassFilter(level); setRosterSectionFilter(section);
+    }
+    setActiveTab(tab);
+  }
   return (
     <div style={{ background: '#0f172a', borderRadius: 14, color: '#f8fafc', padding: 22, border: '1px solid #334155' }}>
+      {review && <RegistrationReview input={review.input} onCancel={()=>setReview(null)} onConfirm={()=>{
+        setReview(null);
+        submitBatch({...review,input:{...review.input,idempotencyKey:crypto.randomUUID()}});
+      }}/>}
+      {printingBatch && <HallPasses rows={printable} onClose={()=>setPrintingBatch(false)}/>}
+      {catalogue.error && <p role="alert">{catalogue.error} <button onClick={catalogue.reload}>Reload catalogue</button></p>}
       {onVerification && <button type="button" className="academic-button" style={{marginBottom:14}} onClick={()=>{
         const bulk=activeTab==='bulk';
-        const level=bulk?bulkClass:indivClassFilter;
-        const section=bulk?bulkSection:indivSubClassFilter;
+        const level=bulk?bulkClass:activeTab==='roster'?rosterClassFilter:indivClassFilter;
+        const section=bulk?bulkSection:activeTab==='roster'?rosterSectionFilter:indivSubClassFilter;
         onVerification({academic_year:bulk?bulkYear:indivYear,term:bulk?bulkTerm:indivTerm,
           class_level:level==='All'?'':level,sub_class:section==='All'?'':section});
       }}>Term Enrolment Verification</button>}
@@ -415,7 +448,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
       {/* Main Tab Switcher */}
       <div style={{ display: 'flex', gap: 10, marginBottom: 22, borderBottom: '1px solid #334155', paddingBottom: 12, overflowX: 'auto' }}>
         <button
-          onClick={() => setActiveTab('individual')}
+          disabled={posting} onClick={() => switchTab('individual')}
           style={{
             padding: '10px 18px', borderRadius: 8, border: 'none',
             background: activeTab === 'individual' ? '#0284c7' : '#1e293b',
@@ -427,7 +460,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
         </button>
 
         <button
-          onClick={() => setActiveTab('bulk')}
+          disabled={posting} onClick={() => switchTab('bulk')}
           style={{
             padding: '10px 18px', borderRadius: 8, border: 'none',
             background: activeTab === 'bulk' ? '#0284c7' : '#1e293b',
@@ -439,7 +472,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
         </button>
 
         <button
-          onClick={() => setActiveTab('roster')}
+          disabled={posting} onClick={() => switchTab('roster')}
           style={{
             padding: '10px 18px', borderRadius: 8, border: 'none',
             background: activeTab === 'roster' ? '#0284c7' : '#1e293b',
@@ -468,14 +501,8 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
                 onChange={(e) => setIndivYear(e.target.value)}
                 style={{ width: '100%', padding: '10px 12px', background: '#0f172a', border: '1px solid #475569', borderRadius: 8, color: '#fff', fontSize: 13 }}
               >
-                {indivYear && !['2023/2024', '2024/2025', '2025/2026', '2026/2027', '2027/2028', '2028/2029', '2029/2030'].includes(indivYear) && <option>{indivYear}</option>}
-                <option value="2023/2024">2023/2024 Academic Session</option>
-                <option value="2024/2025">2024/2025 Academic Session</option>
-                <option value="2025/2026">2025/2026 Academic Session</option>
-                <option value="2026/2027">2026/2027 Academic Session</option>
-                <option value="2027/2028">2027/2028 Academic Session</option>
-                <option value="2028/2029">2028/2029 Academic Session</option>
-                <option value="2029/2030">2029/2030 Academic Session</option>
+                <option value="">Choose year</option>
+                {catalogue.years?.map(name=><option key={name}>{name}</option>)}
               </select>
             </div>
 
@@ -488,10 +515,8 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
                 onChange={(e) => setIndivTerm(e.target.value)}
                 style={{ width: '100%', padding: '10px 12px', background: '#0f172a', border: '1px solid #475569', borderRadius: 8, color: '#fff', fontSize: 13 }}
               >
-                {indivTerm && !['Term 1', 'Term 2', 'Term 3'].includes(indivTerm) && <option>{indivTerm}</option>}
-                <option value="Term 1">Term 1 Examinations</option>
-                <option value="Term 2">Term 2 Examinations</option>
-                <option value="Term 3">Term 3 Examinations</option>
+                <option value="">Choose term</option>
+                {catalogue.terms?.map(name=><option key={name}>{name}</option>)}
               </select>
             </div>
 
@@ -766,9 +791,10 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
 
       {/* ── TAB 2: BULK CLASS EXAM REGISTRATION ── */}
       {activeTab === 'bulk' && (
-        <form onSubmit={handleBulkSubmit} style={{ background: '#1e293b', borderRadius: 12, padding: 20, border: '1px solid #334155' }}>
+        <form className="exam-bulk" onSubmit={handleBulkSubmit} style={{ background: '#1e293b', borderRadius: 12, padding: 20, border: '1px solid #334155' }}>
+          <fieldset disabled={posting || !!pending}>
           <h3 style={{ margin: '0 0 16px', fontSize: 16, color: '#38bdf8', display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Users size={18} /> Bulk Register Entire Class for Examination
+            <Users size={18} /> Register verified learners for examination
           </h3>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16, marginBottom: 20 }}>
@@ -781,7 +807,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
                 onChange={(e) => { setBulkClass(e.target.value); setBulkSection('All'); }}
                 style={{ width: '100%', padding: '10px 12px', background: '#0f172a', border: '1px solid #0284c7', borderRadius: 8, color: '#38bdf8', fontSize: 14, fontWeight: 900 }}
               >
-                {levels.map(lvl => <option key={lvl} value={lvl}>{lvl}</option>)}
+                {bulkLevels.map(lvl => <option key={lvl} value={lvl}>{lvl}</option>)}
               </select>
             </div>
             <div>
@@ -789,7 +815,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
               <select id="bulk-exam-section" value={bulkSection} onChange={e => setBulkSection(e.target.value)}
                 style={{width:'100%',padding:'10px 12px',background:'#0f172a',border:'1px solid #475569',borderRadius:8,color:'#fff'}}>
                 <option value="All">All sections</option>
-                {sections(bulkClass).map(section => <option key={section}>{section}</option>)}
+                {allowedSections.map(section => <option key={section}>{section}</option>)}
               </select>
             </div>
 
@@ -802,14 +828,8 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
                 onChange={(e) => setBulkYear(e.target.value)}
                 style={{ width: '100%', padding: '10px 12px', background: '#0f172a', border: '1px solid #475569', borderRadius: 8, color: '#fff', fontSize: 13 }}
               >
-                {bulkYear && !['2023/2024', '2024/2025', '2025/2026', '2026/2027', '2027/2028', '2028/2029', '2029/2030'].includes(bulkYear) && <option>{bulkYear}</option>}
-                <option value="2023/2024">2023/2024 Academic Session</option>
-                <option value="2024/2025">2024/2025 Academic Session</option>
-                <option value="2025/2026">2025/2026 Academic Session</option>
-                <option value="2026/2027">2026/2027 Academic Session</option>
-                <option value="2027/2028">2027/2028 Academic Session</option>
-                <option value="2028/2029">2028/2029 Academic Session</option>
-                <option value="2029/2030">2029/2030 Academic Session</option>
+                <option value="">Choose year</option>
+                {catalogue.years?.map(name=><option key={name}>{name}</option>)}
               </select>
             </div>
 
@@ -822,10 +842,8 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
                 onChange={(e) => setBulkTerm(e.target.value)}
                 style={{ width: '100%', padding: '10px 12px', background: '#0f172a', border: '1px solid #475569', borderRadius: 8, color: '#fff', fontSize: 13 }}
               >
-                {bulkTerm && !['Term 1', 'Term 2', 'Term 3'].includes(bulkTerm) && <option>{bulkTerm}</option>}
-                <option value="Term 1">Term 1 Examinations</option>
-                <option value="Term 2">Term 2 Examinations</option>
-                <option value="Term 3">Term 3 Examinations</option>
+                <option value="">Choose term</option>
+                {catalogue.terms?.map(name=><option key={name}>{name}</option>)}
               </select>
             </div>
 
@@ -843,60 +861,39 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
             </div>
           </div>
 
-          {/* Bulk Class Enrolled Roster Preview */}
-          <div style={{ background: '#0f172a', padding: 16, borderRadius: 10, border: '1px solid #334155', marginBottom: 20 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <div style={{ fontSize: 14, fontWeight: 900, color: '#38bdf8' }}>
-                Enrolled Students in Class {bulkClass} ({classStudents.length} Students)
-              </div>
-              <div style={{ fontSize: 11, color: '#94a3b8' }}>
-                Auto-assigned Index Prefix: <strong style={{ color: '#38bdf8' }}>{bulkPrefix}{bulkClass.replace(/\s+/g,'').toUpperCase()}-XXX</strong>
-              </div>
+          </fieldset>
+          <section style={{background:'#0f172a',padding:16,borderRadius:10,marginBottom:20,color:'white'}}>
+            <button type="button" disabled={posting} onClick={()=>{catalogue.reload(); register.reload();}}>Refresh register</button>
+            {register.loading && <p role="status">Checking enrolments and prior exams…</p>}
+            {register.error && <p role="alert">{register.error}</p>}
+            {pending && <p role="alert">Reply unavailable for {pending.input.classLevel} · {pending.input.academicYear} · {pending.input.term} · {pending.input.examType} · {pending.input.examCenter} · {pending.input.subjects.join(', ')} · {pending.input.students.length} learners.
+              <button type="button" disabled={posting} onClick={()=>submitBatch(pending)}>Retry identical request</button>
+              <button type="button" disabled={posting} onClick={()=>{setPending(null); register.reload();}}>Reconcile and start a new selection</button>
+            </p>}
+            {bulkSubjects.length>30 && <p role="alert">Select at most 30 subjects.</p>}
+            {selected.length>1000 && <p role="alert">Select at most 1,000 learners.</p>}
+            <p>{selected.length} selected · {eligible.length} eligible · {register.rows.length-eligible.length} require review</p>
+            <label><input type="checkbox" disabled={posting || !!pending || !eligible.length || eligible.length>1000}
+              checked={!!eligible.length && selected.length===eligible.length}
+              onChange={e=>setSelectedBulkStudents(e.target.checked?eligible.map(s=>s.studentUuid):[])}/> Select all eligible learners</label>
+            <button type="button" disabled={posting || !!pending} onClick={()=>setSelectedBulkStudents([])}>Clear Selection</button>
+            <div style={{maxHeight:320,overflow:'auto'}}>
+              <table><thead><tr>{['Select','Student','Subclass','Enrolment','Exam status'].map(label=><th key={label}>{label}</th>)}</tr></thead>
+              <tbody>{register.rows.map(row=><tr key={row.studentUuid}>
+                <td><input aria-label={row.studentName+' · '+row.studentCode} type="checkbox" disabled={!!row.blocked || posting || !!pending}
+                  checked={selectedBulkStudents.includes(row.studentUuid)}
+                  onChange={e=>setSelectedBulkStudents(e.target.checked?[...selectedBulkStudents,row.studentUuid]:selectedBulkStudents.filter(id=>id!==row.studentUuid))}/></td>
+                <td>{row.studentName} · {row.studentCode}</td><td>{row.subClass}</td>
+                <td>{row.verified?'Verified':'Unverified'} {!row.verified && onVerification &&
+                  <button type="button" onClick={()=>onVerification({academic_year:bulkYear,term:bulkTerm,class_level:bulkClass,sub_class:row.subClass})}>Verify enrolment</button>}</td>
+                <td>{row.blocked || 'Pending'}</td>
+              </tr>)}</tbody></table>
             </div>
+          </section>
 
-            {classStudents.length === 0 ? (
-              <div style={{ padding: 20, textAlign: 'center', color: '#94a3b8', fontSize: 13, border: '1px dashed #334155', borderRadius: 8 }}>
-                ⚠️ No students currently registered in class <strong>{bulkClass}</strong>. Select another class level above or onboard students.
-              </div>
-            ) : (
-              <div style={{ maxHeight: 220, overflowY: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
-                  <thead>
-                    <tr style={{ background: '#1e293b', color: '#94a3b8', textAlign: 'left' }}>
-                      <th style={{ padding: '8px 12px' }}>#</th>
-                      <th style={{ padding: '8px 12px' }}>Student Name</th>
-                      <th style={{ padding: '8px 12px' }}>Student ID</th>
-                      <th style={{ padding: '8px 12px' }}>Assigned Index Number</th>
-                      <th style={{ padding: '8px 12px', textAlign: 'right' }}>Exam Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {classStudents.map((s, idx) => {
-                      const cleanLevel = (bulkClass || 'CLASS').replace(/\s+/g, '').toUpperCase();
-                      const generatedIndex = `${bulkPrefix}${cleanLevel}-${String(idx + 1).padStart(3, '0')}`;
-                      const isAlreadyReg = currentRegistrations.some(r => [s.id,s.studentId,s.studentUuid].includes(r.studentId));
-                      return (
-                        <tr key={s.id || s.studentId} style={{ borderBottom: '1px solid #334155' }}>
-                          <td style={{ padding: '8px 12px', color: '#94a3b8' }}>{idx + 1}</td>
-                          <td style={{ padding: '8px 12px', fontWeight: 800, color: '#fff' }}>{s.fullName}</td>
-                          <td style={{ padding: '8px 12px', color: '#38bdf8' }}>{s.studentId}</td>
-                          <td style={{ padding: '8px 12px', fontWeight: 800, color: '#a7f3d0' }}>{generatedIndex}</td>
-                          <td style={{ padding: '8px 12px', textAlign: 'right' }}>
-                            {isAlreadyReg ? (
-                              <span style={{ background: '#064e3b', color: '#a7f3d0', padding: '2px 8px', borderRadius: 6, fontSize: 10.5, fontWeight: 800 }}>Registered</span>
-                            ) : (
-                              <span style={{ background: '#0284c7', color: '#fff', padding: '2px 8px', borderRadius: 6, fontSize: 10.5, fontWeight: 800 }}>Ready</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
+          <fieldset disabled={posting || !!pending}>
+          <input type="search" aria-label="Search subjects" placeholder="Search subjects" value={subjectSearch} onChange={e=>setSubjectSearch(e.target.value)}
+            style={{padding:10,marginBottom:14,width:'100%',borderRadius:6,background:'white',color:'#14253d'}}/>
           {/* Class Subjects Grid — Bulk */}
           <div style={{ marginBottom: 20 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
@@ -904,7 +901,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
                 Subjects for Class {bulkClass} Examination ({bulkSubjects.length} Selected)
               </label>
               <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" onClick={() => setBulkSubjects([...allSubjects])} style={{ background: '#0369a1', color: '#fff', border: 'none', padding: '4px 10px', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>
+                <button type="button" onClick={() => setBulkSubjects([...activeSubjects])} style={{ background: '#0369a1', color: '#fff', border: 'none', padding: '4px 10px', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>
                   Select All
                 </button>
                 <button type="button" onClick={() => setBulkSubjects([])} style={{ background: '#334155', color: '#cbd5e1', border: 'none', padding: '4px 10px', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>
@@ -913,27 +910,8 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
               </div>
             </div>
 
-            {/* Add new subject row */}
-            <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-              <input
-                type="text"
-                placeholder="Type a new subject name and press Add…"
-                value={newSubjectInput}
-                onChange={(e) => setNewSubjectInput(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addSubjectToPool(true); } }}
-                style={{ flex: 1, padding: '9px 12px', background: '#0f172a', border: '1px solid #0284c7', borderRadius: 8, color: '#fff', fontSize: 13 }}
-              />
-              <button
-                type="button"
-                onClick={() => addSubjectToPool(true)}
-                style={{ padding: '9px 16px', background: 'linear-gradient(135deg,#0284c7,#0369a1)', color: '#fff', border: 'none', borderRadius: 8, fontWeight: 800, fontSize: 13, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}
-              >
-                <Plus size={14} /> Add Subject
-              </button>
-            </div>
-
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 10 }}>
-              {allSubjects.map((sub) => {
+              {activeSubjects.filter(name=>name.toLowerCase().includes(subjectSearch.toLowerCase().trim())).map((sub) => {
                 const isSelected = bulkSubjects.includes(sub);
                 return (
                   <div
@@ -954,14 +932,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
                       style={{ width: 16, height: 16, accentColor: '#0284c7', flexShrink: 0, cursor: 'pointer' }}
                     />
                     <span style={{ flex: 1, fontSize: 12.5, fontWeight: isSelected ? 800 : 500, color: isSelected ? '#ffffff' : '#cbd5e1' }}>{sub}</span>
-                    <button
-                      type="button"
-                      title="Remove this subject from the list"
-                      onClick={(e) => { e.stopPropagation(); removeSubjectFromPool(sub); }}
-                      style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', padding: 2, lineHeight: 1, flexShrink: 0, display: 'flex', alignItems: 'center' }}
-                    >
-                      <XCircle size={14} />
-                    </button>
+
                   </div>
                 );
               })}
@@ -970,18 +941,19 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
 
           <button
             type="submit"
-            disabled={classStudents.length === 0}
+            disabled={!canSubmit}
             style={{
               width: '100%', padding: '14px',
-              background: classStudents.length === 0 ? '#334155' : 'linear-gradient(135deg, #059669, #10b981)',
+              background: !canSubmit ? '#334155' : 'linear-gradient(135deg, #059669, #10b981)',
               color: '#ffffff', border: 'none', borderRadius: 10, fontWeight: 900, fontSize: 15,
-              cursor: classStudents.length === 0 ? 'not-allowed' : 'pointer',
+              cursor: !canSubmit ? 'not-allowed' : 'pointer',
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
               boxShadow: '0 4px 14px rgba(16, 185, 129, 0.3)'
             }}
           >
-            <Users size={18} /> Execute Bulk Exam Registration for Class {bulkClass} ({classStudents.length} Students)
+            <Users size={18} /> Review Registration · {bulkClass} ({selected.length} Students)
           </button>
+          </fieldset>
         </form>
       )}
 
@@ -1004,12 +976,18 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
 
               <select
                 value={rosterClassFilter}
-                onChange={(e) => setRosterClassFilter(e.target.value)}
+                onChange={(e) => {setRosterClassFilter(e.target.value);setRosterSectionFilter('All');}}
                 style={{ padding: '10px 14px', background: '#0f172a', border: '1px solid #475569', borderRadius: 8, color: '#38bdf8', fontSize: 13, fontWeight: 800 }}
               >
                 <option value="All">All Class Levels</option>
                 {levels.map(l => <option key={l} value={l}>{l}</option>)}
               </select>
+              <select aria-label="Registered section" value={rosterSectionFilter} onChange={e=>setRosterSectionFilter(e.target.value)}>
+                <option value="All">All sections</option>
+                {sections(rosterClassFilter).map(section=><option key={section}>{section}</option>)}
+              </select>
+              <button type="button" className="academic-button" disabled={!printable.length || registrations.loading} onClick={()=>setPrintingBatch(true)}>Print Hall Passes ({printable.length})</button>
+
             </div>
 
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -1117,7 +1095,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
                           <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                             <button
                               type="button"
-                              onClick={() => setPrintingPass(r)}
+                              disabled={!printable.includes(r)} onClick={() => setPrintingPass(r)}
                               style={{
                                 padding: '5px 10px', background: '#166534', color: '#a7f3d0',
                                 border: '1px solid #22c55e', borderRadius: 6, fontSize: 11, fontWeight: 800,

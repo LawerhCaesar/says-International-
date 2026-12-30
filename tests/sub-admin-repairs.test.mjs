@@ -27,7 +27,7 @@ test('Sub Admin restrictions and reports cannot use the audited unsafe fallbacks
 
 test('subclass registration happens after a successful API request', () => {
   const source = readFileSync(new URL('../src/data/PortalStore.jsx',import.meta.url),'utf8');
-  const method = source.slice(source.indexOf('addSubClassLevel: async'),source.indexOf('saveTeachingAssignment: async'));
+  const method = source.slice(source.indexOf('addSubClassLevel: async'),source.indexOf('addSubject: async',source.indexOf('addSubClassLevel: async')));
   assert.ok(method.indexOf('await api.createCatalogEntry') < method.indexOf('registerCustomSubClass(c, sc)'));
   assert.doesNotMatch(method,/catch\s*\(/);
   assert.doesNotMatch(source,/Backend update student fallback/);

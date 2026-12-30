@@ -147,10 +147,12 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
   const [teacherNote, setTeacherNote] = useState('');
   const [savedAt, setSavedAt] = useState('');
 
-  const registrations = usePeriodRegistrations(store, year, term, true, { fresh: true });
+  const requestYear = periodTouched.current.year ? year : store.lastSyncedAt && academicSettings?.academicYear;
+  const requestTerm = periodTouched.current.term ? term : store.lastSyncedAt && academicSettings?.academicTerm;
+  const placements = usePeriodRegistrations(store, requestYear, requestTerm, true, { fresh: true });
   const periodStudents = useMemo(() => students.map(student => {
     try {
-      const { level, section } = periodPlacement(student, registrations.rows, { year, term });
+      const { level, section } = periodPlacement(student, placements.rows, { year, term });
       if (!level) return student;
       const sameLevel = splitEmbeddedClass(student.level || student.classLevel).level === level;
       const placement = section || (sameLevel ? student.classSection || student.subClass || splitEmbeddedClass(student.level).section : '');
@@ -158,7 +160,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
     } catch (error) {
       return { ...student, placementError: error.message };
     }
-  }), [students, registrations.rows, year, term]);
+  }), [students, placements.rows, year, term]);
   const { levels, sections } = examClasses(assignedClasses, periodStudents, classLevels);
   const availableSubClasses = [...new Set([...sections(cls), ...customSubClasses])];
   if ((!assignedClasses || assignedClasses.some(label => canonicalSchoolClass(label) === cls)) &&
@@ -230,6 +232,9 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
   const selectedStudent = filteredStudents.find(s => learnerKey(s) === selectedId)
     || filteredStudents[0] || { fullName: '', studentId: '' };
   const studentKey = learnerKey(selectedStudent);
+  const registrations = usePeriodRegistrations(store,requestYear,requestTerm,true,{
+    fresh:true,scoring:true,classLevel:cls,subClass,learner:studentKey
+  });
   useEffect(() => {
     if (!studentSearch.trim() || !studentKey) return;
     chooseStudent(selectedStudent, true);
@@ -240,14 +245,17 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
   const records = studentKey ? registrations.rows.filter(row => matchesRegistration(row, scope, selectedStudent)) : [];
   const registeredNames = [...new Set(records.flatMap(row => row.subjects || []))];
   const registered = registeredNames.length > 0;
+  const evidence = records[0] || registrations.rows.find(r=>[selectedStudent.id,selectedStudent.studentId].includes(r.studentId));
   const registrationHelp = {
+    inactive:'This examination registration is inactive.',
+    ready:'Registered subjects are available for score entry.',
     teaching_assignment_required: 'Ask the Head Admin to assign your teaching subjects for this class.',
     subject_catalog_required: 'Ask the Head Admin to match the registered subjects to the active catalogue.',
     awaiting_enrollment_verification: 'Ask the Head Admin to verify this learner’s term enrolment.',
     reconciliation_required: 'Ask the Head Admin to reconcile this exam registration with the term placement.',
-  }[records[0]?.scoreEntryStatus];
-  const lookupError = registrations.error || store.syncErrors?.subjectsRes || store.syncErrors?.teachingAssignmentsRes
-    || (store.showingCachedData && 'Reconnect to verify subject registrations.');
+  }[evidence?.scoreEntryStatus];
+  const lookupError = registrations.error || (!registrations.scopeStore.teacherScope && (store.syncErrors?.subjectsRes || store.syncErrors?.teachingAssignmentsRes
+    || (store.showingCachedData && 'Reconnect to verify subject registrations.')));
   const subject = subjects.find(name => name.toLowerCase() === requestedSubject.toLowerCase()) || subjects[0] || '';
   const savedEntry = findScoreEntry(results || [], selectedStudent, { subject, term, year });
   const scopeKey = JSON.stringify([studentKey, subject, term, year]);
@@ -551,9 +559,9 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
           )}
           {studentKey && !subject && !registrations.loading && !lookupError && (
             <p role="status" style={{background:'#fff7df',color:'#78420c',padding:12,marginBottom:12}}>
-              <strong>Draft only.</strong> {registered
-                ? registrationHelp || 'Ask the Head Admin to check the subject catalogue and your teaching assignment.'
-                : 'No subjects were returned for this learner and term. If already registered, ask the Head Admin to verify term enrolment, subclass and teacher assignments.'}
+              <strong>Draft only.</strong> {records.length>1 ? 'Ask the administrator to reconcile conflicting registrations.' :
+                evidence?.scoreEntryStatus!=='ready' && registrationHelp ||
+                'Ask an administrator to review term enrolment, exam registration and teaching permissions for this learner.'}
               {' '}Draft marks are lost on refresh or sign-out.
             </p>
           )}
@@ -618,7 +626,8 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
 
           {registrations.loading && <p role="status">Checking registrations…</p>}
           {lookupError && <p role="alert">{lookupError}</p>}
-          {!registrations.loading && (lookupError || (studentKey && !subjects.length)) && (
+          {subject && registrationHelp && <p role="status">{registrationHelp}</p>}
+          {!registrations.loading && (
             <button type="button" className="academic-button" disabled={store.isRefreshingBackend || saving} onClick={registrations.retry}>
               Refresh registered subjects
             </button>

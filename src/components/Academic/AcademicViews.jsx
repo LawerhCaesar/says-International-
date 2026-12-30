@@ -61,7 +61,7 @@ export function LecturerGrades({ initialTarget, onOpenScoreSheet, assignedClasse
   const periodTouched=useRef({year:Boolean(initialTarget?.year),term:Boolean(initialTarget?.term)});
   const [selectedTerm, setSelectedTerm] = useState(() => initialTarget?.term || academicSettings?.academicTerm || 'Term 3');
   const [selectedYear, setSelectedYear] = useState(() => initialTarget?.year || academicSettings?.academicYear || '2025/2026');
-  const registrations = usePeriodRegistrations(store, selectedYear, selectedTerm, periodTouched.current.year || periodTouched.current.term);
+  const registrations = usePeriodRegistrations(store, selectedYear, selectedTerm, periodTouched.current.year || periodTouched.current.term, {fresh:true,scoring:true,classLevel:selectedClass,subClass:selectedSubClass});
   const subjectOptions = scoreSubjects(registrations.scopeStore, authUser, { requireRegistration: true, classLevel: selectedClass, subClass: selectedSubClass, year: selectedYear, term: selectedTerm });
   const selectedSubject = subjectOptions.includes(requestedSubject) ? requestedSubject : subjectOptions[0] || '';
   useEffect(()=>{

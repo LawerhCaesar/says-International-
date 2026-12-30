@@ -20,7 +20,15 @@ try {
     let json = [];
     if(path==='/students') json=[{id:report.student_id,full_name:report.student_name,student_id_code:report.student_code,class_level:report.class_level,sub_class:report.sub_class}];
     if(path==='/academic/settings') json={academicYear:report.academic_year,academicTerm:report.term};
-    if(path==='/academic/assessment-reports') json={reports:[report]};
+    if(path==='/academic/assessment-reports') {
+      const params = new URL(route.request().url()).searchParams;
+      const cohort = individual && params.get('report_type')==='class';
+      if (cohort) {
+        assert.equal(params.get('sub_class'), report.sub_class);
+        assert.ok(!params.has('student_id'));
+      }
+      json={reports:cohort ? [report,{...report,student_id:'peer',rows:[{subject:'Mathematics',total:60}]}] : [report]};
+    }
     if(path==='/academic/terminal-reports/preview') json={...report,id:'test',status:'submitted',version:2};
     await route.fulfill({json});
   });
@@ -46,7 +54,9 @@ try {
   const paper=page.locator('.assessment-report-dialog .assessment-report-sheet');
   await paper.waitFor();
   const preview=await paper.textContent();
-  for(const value of ['17 / 20 days','2027-01-12','MTH','Kindergarten 2B']) assert.ok(preview.includes(value),value);
+  for(const value of ['17 / 20 days','2027-01-12','Subject average','Kindergarten 2B']) assert.ok(preview.includes(value),value);
+  assert.doesNotMatch(preview,/Subject code|MTH/);
+  assert.equal(await paper.locator('tbody tr td:nth-child(5)').innerText(), individual?'71':'82');
   assert.equal(await paper.locator('.class-report-bar b').innerText(),'82');
   await page.getByRole('button',{name:'Preview full report'}).click();
   for(const selector of ['.assessment-report-dialog .terminal-sheet-marks','.report-decision']) {

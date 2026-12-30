@@ -83,3 +83,10 @@
  .viewport-modal.teacher-subject-overlay { padding:12px !important; }
  .viewport-modal.teacher-subject-overlay > .teacher-subject-dialog { max-height:calc(100dvh - 24px) !important; }
 }
+.tsa-choice { width:100%; min-width:0; border:1px solid #cbd5e1; border-radius:7px; padding:9px; background:white; color:#263449; }
+.tsa-group { padding:12px; margin:14px 0; border:1px solid #e2e8f0; border-radius:10px; font-size:13px; }
+.tsa-group button { padding:6px 9px; color:#532278; background:#f5effb; border:none; border-radius:6px; margin:3px; }
+.tsa-group > div:not(.tsa-checklist) { display:flex; align-items:center; flex-wrap:wrap; border-top:1px solid #edf2f7; }
+.tsa-group span { margin-right:auto; }
+.tsa-checklist { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px; margin-top:12px; }
+.tsa-choice { margin-bottom:12px; }

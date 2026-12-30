@@ -7,7 +7,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 880, height: 1200 } });
   const subjects = ['Mathematics', 'English Language', 'Religious & Moral Education', 'Creative Arts', 'Integrated Science'];
   const reports = ['Sample Learner One', 'Sample Learner Two'].map((student_name, i) => ({
-    student_name, student_id: 'demo-' + i, student_code: 'DEMO-2026-00' + (i+1), class_level: 'Kindergarten 2',
+    student_name, student_id: '11111111-1111-4111-8111-11111111111' + i, student_code: 'DEMO-2026-00' + (i+1), class_level: 'Kindergarten 2',
     attendance_percentage: 92, resumption_date: '2027-01-12', sub_class:'Kindergarten 2A',
     rows: subjects.slice(0, i ? 1 : 5).map((subject, j) => ({
       subject, subject_code:'SUB-'+j, class_score: 40, exam_score: j ? 42 : 0, total: j ? 82 : 40, grade: j ? 1 : 7, remark: j ? 'Excellent' : 'Pass'
@@ -17,10 +17,12 @@ try {
     head_comment: 'Keep practising number work daily.'
   }));
   await page.route('**/api/**', route => {
-    const path = new URL(route.request().url()).pathname;
+    const url = new URL(route.request().url());
+    const path = url.pathname;
     const json = path.endsWith('/academic/settings') ? { academicYear:'2026/2027', academicTerm:'Term 1' }
       : path.endsWith('/catalog/classes') ? ['Kindergarten 2']
-      : path.endsWith('/assessment-reports') ? { reports } : [];
+      : path.endsWith('/students') ? [{id:reports[0].student_id,student_id_code:reports[0].student_code,full_name:reports[0].student_name,class_level:'Kindergarten 2',sub_class:'Kindergarten 2A'}]
+      : path.endsWith('/assessment-reports') ? { reports:url.searchParams.get('report_type')==='individual' ? reports.slice(0,1) : reports } : [];
     return route.fulfill({ json });
   });
   await page.goto((process.env.TEST_BASE_URL || process.env.TEST_ORIGIN || 'http://127.0.0.1:5179') + '/tests/store-harness.html?enabled=1&view=class-terminal');
@@ -32,10 +34,20 @@ try {
   await first.waitFor();
   assert.equal(await sheets.count(), 2);
   async function checkSheet(sheet) {
+    await sheet.evaluate(report => {
+      const center = el => el.getBoundingClientRect().left + el.getBoundingClientRect().width / 2;
+      for (const selector of ['.school-print-header__logo', '.school-print-header h2', '.school-contact-details', '.terminal-sheet-title h2']) {
+        const el = report.querySelector(selector);
+        if (Math.abs(center(el) - center(report)) > 1 || (el.tagName !== 'IMG' && getComputedStyle(el).textAlign !== 'center'))
+          throw new Error(selector + ' is not centred on the report');
+      }
+    });
     const text = await sheet.textContent();
-    for (const value of ['OFFICIAL STUDENT END OF TERM REPORT','Kindergarten 2A','92%', '2027-01-12','SUB-0',reports[0].teacher_comment,reports[0].head_comment]) assert.ok(text.includes(value), value);
+    for (const value of ['OFFICIAL STUDENT END OF TERM REPORT','Kindergarten 2A','92%', '2027-01-12',reports[0].teacher_comment,reports[0].head_comment]) assert.ok(text.includes(value), value);
     assert.deepEqual(await sheet.locator('.terminal-sheet-stats dd').allTextContents(), ['5','368','82','40','73.6','3 – Approaching Proficient']);
-    assert.equal(await sheet.locator('tbody tr').first().locator('td').nth(2).innerText(), '0');
+    assert.doesNotMatch(text,/Subject code|SUB-0/);
+    assert.equal(await sheet.locator('tbody tr').first().locator('td').nth(1).innerText(), '0');
+    assert.equal(await sheet.locator('tbody tr').first().locator('td').nth(3).innerText(), '40');
     assert.deepEqual(await sheet.locator('.class-report-bar b').allTextContents(), ['40','82','82','82','82']);
   }
   await checkSheet(first);
@@ -54,5 +66,20 @@ try {
   await checkSheet(page.locator('.accounting-print .assessment-report-sheet').first());
   const pdf = await page.pdf({ path:join(tmpdir(),'terminal-sample.pdf'), format:'A4', printBackground:true, margin:{top:'12mm',bottom:'12mm',left:'12mm',right:'12mm'} });
   assert.equal(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)?.length,2);
-  console.log('PASS: class preview, zero marks, narrow screens and print layout');
+  await page.emulateMedia({media:'screen'});
+  await page.goto(page.url().replace('view=class-terminal','view=individual-terminal'));
+  await page.evaluate(()=>window.mountStore('head_admin',true,'head-test'));
+  await page.getByLabel('Academic year', {exact:true}).selectOption('2026/2027');
+  await page.getByLabel('Class level', {exact:true}).selectOption('Kindergarten 2');
+  await page.getByLabel('Student', {exact:true}).selectOption(reports[0].student_id);
+  await page.getByRole('button', {name:'Preview report'}).click();
+  for (const media of ['screen','print']) {
+    await page.emulateMedia({media});
+    const sheet = page.locator(media==='screen' ? '.assessment-report-dialog .assessment-report-sheet' : '.accounting-print .assessment-report-sheet');
+    await sheet.waitFor();
+    assert.deepEqual(await sheet.locator('.terminal-sheet-stats dt').allTextContents(), ['No. of subjects','Total score']);
+    assert.deepEqual(await sheet.locator('.terminal-sheet-stats dd').allTextContents(), ['5','368']);
+    assert.ok((await sheet.locator('thead th').allTextContents()).includes('Grade'));
+  }
+  console.log('PASS: individual and class summaries, zero marks, narrow screens and print layout');
 } finally { await browser.close(); }

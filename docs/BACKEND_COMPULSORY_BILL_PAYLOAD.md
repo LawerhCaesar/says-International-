@@ -44,8 +44,10 @@ account mappings. Load that shared snapshot instead of the browser defaults.
 The catalogue uses canonical class keys such as Basic 1, which are the keys the
 backend resolves during posting; Basic 1A alone is not a substitute.
 
-This patch also mounts the existing Load/Save shared-template controls in
-Official Fee Schedule and adds an income-account selector for each saved fee.
+The Rates & Schedule controls load the saved canonical class catalogue, including
+Basic 1 for Basic 1A/1B when no section-specific override exists. Each saved fee
+also has an editable income-account selector. A class catalogue shared by
+sections is labelled with its canonical class name before saving.
 Account edits preserve catalogue IDs and amounts, remove contradictory old
 account aliases, and remain local until a versioned Save succeeds. Changing
 period requires reloading its version. The server verifies active income

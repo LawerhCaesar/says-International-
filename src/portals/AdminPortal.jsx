@@ -127,7 +127,6 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
     academicSettings,
     semesterRegistrations,
     teacherDirectory,
-    assignTeacherSubjects: portalAssignTeacherSubjects,
     classLevels,
     subjects,
     results,
@@ -170,6 +169,9 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
     applicationsTotal = null,
   } = usePortalData();
 
+  const [examTab,setExamTab]=useState('individual');
+  const [showAssignments,setShowAssignments]=useState(false);
+  const [setupVersion,setSetupVersion]=useState(0);
   const [reviewOpen,setReviewOpen] = useState(false);
   const [registerScope,setRegisterScope] = useState({academic_year:'',term:'',class_level:'',sub_class:''});
   const [scoreSearch, setScoreSearch] = useState('');
@@ -235,14 +237,21 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
   const adminRole = ['head_admin', 'sub_admin'].includes(initialAdminRole) ? initialAdminRole : null;
 
   const canVerify = initialAdminRole !== 'sub_admin' && canReviewEnrolments(getAuthUser());
-  const openVerification = (scope) => {
+  function openExams(tab='individual') {
+    setExamTab(tab);
+    setActiveNav('Register for Exams');
+  }
+  const openVerification = (scope,assign=false) => {
+    setShowAssignments(assign);
     if (scope?.academic_year) setRegisterScope(scope);
     setActiveNav('Academics');
     setReviewOpen(true);
   };
   const reviewProps = {
     settings:academicSettings, scope:registerScope, setScope:setRegisterScope,
-    refreshStore:refreshBackendData, onExams:()=>setActiveNav('Register for Exams'),
+    refreshStore:refreshBackendData, onExams:openExams, setupVersion,
+    onStaff:()=>setActiveNav('Classes & Staff'),onSubjects:()=>setActiveNav('Academic Settings'),
+    onAllocate:adminRole==='head_admin'?()=>setIsAssigningTeacherSubjects(true):null,
   };
 
   useEffect(() => {
@@ -482,13 +491,6 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
 
 
   const staffDirectory = teacherDirectory || [];
-  const assignableTeachers = staffDirectory.filter((person) => {
-    if (person.status === 'Offboarded' || !isTeachingStaffMember(person)) return false;
-    const role = String(person.role || '').toLowerCase();
-    return /class teacher|subject teacher|teaching staff|teacher|tutor/.test(role);
-  });
-
-
   const visibleStaff = useMemo(() => {
     return staffDirectory.filter((t) => {
       const matchesSearch = (t.name || '').toLowerCase().includes(staffSearchQuery.toLowerCase()) ||
@@ -626,7 +628,13 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
     setStaffActionLoading(true);
     setStaffActionError('');
     try {
-      await updateStaffMember(editingStaff.id || editingStaff.staffId, editingStaff);
+      const profile = { ...editingStaff };
+      if (isTeachingStaffMember(profile)) {
+        // A shortened department label cannot represent ordered teaching assignments.
+        for (const field of ['subject','department','classAssigned','class_assigned','mainClass','main_class'])
+          delete profile[field];
+      }
+      await updateStaffMember(editingStaff.id || editingStaff.staffId, profile);
       setSuccessMsg(`Staff member ${editingStaff.name} details updated.`);
       setEditingStaff(null);
       setTimeout(() => setSuccessMsg(''), 5000);
@@ -2553,7 +2561,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
 
           {/* ── ACADEMICS & PROGRESSIVE EVALUATIONS VIEW ── */}
           {activeNav === 'Academics' && reviewOpen && canVerify &&
-            <TermEnrolmentVerification {...reviewProps} onBack={()=>setReviewOpen(false)}/>}
+            <TermEnrolmentVerification {...reviewProps} initialTeacherMode={showAssignments} onBack={()=>setReviewOpen(false)}/>}
           {activeNav === 'Academics' && (!reviewOpen || !canVerify) && (
             <div className="animate-fade-up">
               {/* Page Header */}
@@ -2584,7 +2592,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setActiveNav('Register for Exams')}
+                    onClick={() => openExams()}
                     style={{
                       padding: '10px 16px', borderRadius: 8, background: '#4a1d6e', color: '#fff',
                       border: 'none', fontWeight: 800, fontSize: 13, cursor: 'pointer',
@@ -2595,6 +2603,8 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                   </button>
                 </div>
               </div>
+              {canVerify && <TermEnrolmentVerification {...reviewProps} compact onOpen={()=>openVerification()}/>}
+
 
               {/* Quick Launch Cards */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 14, marginBottom: 24 }}>
@@ -2786,8 +2796,9 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
           {activeNav === 'Register for Exams' && (
             <div className="animate-fade-up">
               <RegisterForExamsForm students={onboardedStudents || []} onVerification={canVerify?openVerification:undefined}
-                initialTarget={canVerify && registerScope.sub_class ? {year:registerScope.academic_year,term:registerScope.term,
-                  classLevel:registerScope.class_level,subClass:registerScope.sub_class} : undefined} />
+                initialTarget={canVerify ? {tab:examTab,year:registerScope.academic_year,term:registerScope.term,
+                  classLevel:registerScope.class_level,subClass:registerScope.sub_class} : undefined}
+                onScopeChange={canVerify ? setRegisterScope : undefined} />
             </div>
           )}
 
@@ -3218,6 +3229,10 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
               <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
                 <div>
                   <h1 className="page-header__title">Classes & Staff Directory</h1>
+                  {canVerify && <div className="ter-actions">
+                    <button className="academic-button" onClick={()=>openVerification(null,true)}>Class Teacher Assignment</button>
+                    <button className="academic-button" onClick={()=>{setReviewOpen(false);setActiveNav('Academics');}}>Academic Setup Readiness</button>
+                  </div>}
                   <p className="page-header__subtitle">Filter teaching staff from drivers and other non-teaching staff, then onboard, edit, or offboard them.</p>
                 </div>
 
@@ -3513,7 +3528,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
           )}
 
           {/* ── ONBOARD NEW STAFF MODAL ── */}
-          {isAssigningTeacherSubjects && <TeacherSubjectAssignment teachers={assignableTeachers.filter(t => t.userId)} assignments={teachingAssignments || []} subjects={SUBJECT_OPTIONS} onSave={portalAssignTeacherSubjects} onClose={() => setIsAssigningTeacherSubjects(false)}/>}
+          {isAssigningTeacherSubjects && <TeacherSubjectAssignment initialClass={registerScope.class_level} onSave={async()=>{setSetupVersion(v=>v+1);await refreshBackendData();}} onClose={() => setIsAssigningTeacherSubjects(false)}/>}
           {isAddingStaff && (
             <ViewportModal
               onClick={(e) => { if (e.target === e.currentTarget) setIsAddingStaff(false); }}
@@ -3649,7 +3664,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                 <div style={{ background: ADMIN_BG, padding: '18px 24px', color: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <h3 style={{ fontSize: 18, fontWeight: 900, color: '#fff', margin: 0 }}>✏️ Edit Staff Details — {editingStaff.name}</h3>
-                    <p style={{ fontSize: 12, opacity: 0.9, margin: '2px 0 0 0' }}>Update staff subject, class assignment, or contact credentials.</p>
+                    <p style={{ fontSize: 12, opacity: 0.9, margin: '2px 0 0 0' }}>Update staff details. Use Assign teacher subjects for teaching allocations.</p>
                   </div>
                   <button onClick={() => setEditingStaff(null)} style={{ background: 'rgba(255,255,255,0.1)', border: 'none', color: '#fff', width: 30, height: 30, borderRadius: 15, cursor: 'pointer', fontWeight: 900 }}>✕</button>
                 </div>
@@ -3704,6 +3719,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                       </select>
                     </label>
 
+                    {isTeachingStaffMember(editingStaff) ? <p>Manage classes and subjects under Assign teacher subjects.</p> :
                     <label>
                       <span style={{ fontSize: 12, fontWeight: 800, color: 'var(--gray-800)' }}>{isTeachingStaffMember(editingStaff) ? 'Primary Subject' : 'Duty area'}</span>
                       <select
@@ -3715,11 +3731,11 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                           <option key={s} value={s}>{s}</option>
                         ))}
                       </select>
-                    </label>
+                    </label>}
                   </div>
 
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                    <label>
+                    {!isTeachingStaffMember(editingStaff) && <label>
                       <span style={{ fontSize: 12, fontWeight: 800, color: 'var(--gray-800)' }}>Assigned Class</span>
                       <select
                         value={editingStaff.classAssigned || 'Basic 1'}
@@ -3731,7 +3747,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                         ))}
                         <option value="All Levels">All Levels</option>
                       </select>
-                    </label>
+                    </label>}
 
                     <label>
                       <span style={{ fontSize: 12, fontWeight: 800, color: 'var(--gray-800)' }}>Phone Number</span>

@@ -13,7 +13,7 @@ import { usePortalData } from '../../data/PortalStore';
 import { PrintDocument, printDocument } from '../Finance/AccountingUI';
 import SchoolPrintHeader from '../School/SchoolPrintHeader';
 import { catalogNames } from '../../lib/catalogNames';
-import { loadClassTerminalReports, reportClass, terminalSummary } from '../../lib/terminalReportRecords';
+import { loadClassTerminalReports, reportClass, terminalSummary, individualSubjectAverages, withSubjectAverages } from '../../lib/terminalReportRecords';
 import './AssessmentReports.css';
 
 const unique = values => [...new Set(values.filter(Boolean))];
@@ -59,20 +59,29 @@ function TerminalReports({ title }) {
         : await api.getAssessmentReport({...scope,report_type:type});
       const data=response.data || response;
       if (!Array.isArray(data.reports) || data.reports.some(item=>!item || !Array.isArray(item.rows))) throw new Error('The backend did not return assessment report rows.');
-      let reports = data.reports;
+      let reports;
+      let averageWarning = '';
+      try {
+        reports = individual ? await individualSubjectAverages(api, data.reports, scope)
+          : withSubjectAverages(data.reports, scope, data.complete === false ? [] : data.reports);
+      } catch (failure) {
+        if (failure.status === 401) throw failure;
+        reports = withSubjectAverages(data.reports, scope, []);
+        averageWarning = 'Subject averages unavailable. ' + failure.message;
+      }
       try {
         reports = await loadReportAttendance(reports, onboardedStudents, scope);
       } catch (failure) {
         if (failure.status === 401) throw failure;
         setAttendanceError(`Report loaded, but attendance is unavailable: ${failure.message}`);
       }
-      setReport({...data, reports});
+      setReport({...data, reports, averageWarning});
     } catch(err) {setError(err.message);} finally {lock.current=false;setBusy(false);}
   };
   const content = report && (
     <article className="assessment-report-output">
       {report.reports.map((item, i) => (
-        <TerminalSheet key={item.student_id || i} item={item} scope={scope}
+        <TerminalSheet key={item.student_id || i} item={item} scope={scope} individual={individual}
           title={title.replace(/^Print /i, '')} />
       ))}
     </article>
@@ -88,6 +97,7 @@ function TerminalReports({ title }) {
       <div className="assessment-report-actions"><span>Only approved results appear on reports.</span><button className="assessment-preview-button" disabled={busy}><Search size={16}/>{busy?'Loading results…':'Preview report'}</button></div>
     </fieldset></form>
     {error && <p role="alert" className="assessment-report-error">{error}</p>}
+    {report?.averageWarning && <p role="status" className="assessment-report-error">{report.averageWarning}</p>}
     {attendanceError && <p role="status" className="assessment-report-error">{attendanceError}</p>}
     {report ? <><div className="assessment-report-result-toolbar"><strong>{report.reports.length} report{report.reports.length===1?'':'s'} ready</strong><button disabled={!report.reports.length} onClick={printDocument}><Printer size={16}/> Print / Save PDF</button></div>{report.reports.length?content:<p className="assessment-report-empty">No approved assessments match this selection.</p>}{canReviewRemarks && report.reports.some(item=>item.student_id) && <TerminalReportRemarks key={remarkPeriod} reports={report.reports.filter(item=>item.student_id)} scope={scope} canReview onRecords={onRemarkRecords} />}{canReview && !scope.subject && <ReportDecision key={remarkPeriod} reports={report.reports.filter(item=>item.student_id)} scope={scope} reviewer />}<PrintDocument>{content}</PrintDocument></> : !error && <div className="assessment-report-placeholder"><BookOpen size={28}/><strong>Your report preview will appear here</strong><span>Select your filters above to get started.</span></div>}
   </div>;
@@ -95,17 +105,21 @@ function TerminalReports({ title }) {
 
 const displayMark = value => value == null || value === '' ? '—' : value;
 
-function TerminalSheet({ item, scope, title }) {
+function TerminalSheet({ item, scope, title, individual }) {
   const rows = item.rows;
   const summary = terminalSummary(item);
   const stats = [
     ['No. of subjects', summary.subject_count],
     ['Total score', summary.total_score],
-    ['Highest score', summary.highest_score],
-    ['Lowest score', summary.lowest_score],
-    ['Average score', summary.average_score],
-    ['Overall grade', overallGrade(summary)],
   ];
+  if (!individual) {
+    stats.push(
+      ['Highest score', summary.highest_score],
+      ['Lowest score', summary.lowest_score],
+      ['Average score', summary.average_score],
+      ['Overall grade', overallGrade(summary)],
+    );
+  }
   return (
     <section className="assessment-report-sheet" aria-label={title}>
       <div className="terminal-sheet-heading">
@@ -124,24 +138,24 @@ function TerminalSheet({ item, scope, title }) {
         </dl>
       </div>
       {rows.length > 0 && !scope.subject && (
-        <dl className="terminal-sheet-stats">
+        <dl className={individual ? 'terminal-sheet-stats terminal-sheet-stats--individual' : 'terminal-sheet-stats'}>
           {stats.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{displayMark(value)}</dd></div>)}
         </dl>
       )}
       <div className="terminal-sheet-scroll">
         <table className="terminal-sheet-marks" aria-label="Subject scores">
           <thead><tr>
-            {['Subject code', 'Subject', 'Class score', 'Exam score', 'Total / 100', 'Grade', 'Comments'].map(label =>
+            {['Subject', 'Class score', 'Exam score', 'Total / 100', 'Subject average', 'Grade', 'Comments'].map(label =>
               <th key={label} scope="col">{label}</th>)}
           </tr></thead>
           <tbody>
             {rows.map((row, index) => (
               <tr key={index}>
-                <td>{displayMark(row.subject_code)}</td>
                 <th scope="row">{row.subject || '—'}</th>
                 <td>{displayMark(row.class_score)}</td>
                 <td>{displayMark(row.exam_score)}</td>
                 <td>{displayMark(row.total)}</td>
+                <td>{displayMark(row.subject_average)}</td>
                 <td>{displayGrade(row.grade, row.total, row.letter_grade)}</td>
                 <td>{row.remark || '—'}</td>
               </tr>

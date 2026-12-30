@@ -1,3 +1,5 @@
+import { bulkPayload, staffPairs } from '../lib/examAllocation.js';
+import { resolveBillCatalogue } from '../lib/billCatalogue.js';
 import { classTeacherCatalog } from '../lib/classTeacherCatalog.js';
 import { readAll } from '../lib/readAll.js';
 import { catalogNames } from '../lib/catalogNames.js';
@@ -226,7 +228,7 @@ export async function request(endpoint, options = {}) {
     catch { if (response.ok) throw new Error('The server returned an invalid JSON response. The operation was not confirmed.'); }
     if (!response.ok || data?.success === false) {
       const detail = data?.detail || data?.message || `HTTP ${response.status}`;
-      const message = Array.isArray(detail) ? detail.map(item => `${(item.loc || []).filter(part => part !== 'body').join(' → ') || 'Request'}: ${item.msg || 'Invalid value'}`).join('; ') : typeof detail === 'string' ? detail : 'The server rejected this request.';
+      const message = Array.isArray(detail) ? detail.map(item => `${(item.loc || []).filter(part => part !== 'body').join(' → ') || 'Request'}: ${item.msg || 'Invalid value'}`).join('; ') : typeof detail === 'string' ? detail : detail?.message || 'The server rejected this request.';
       const error = new Error(message);
       error.status = response.status;
       error.payload = data;
@@ -259,8 +261,8 @@ export function sanitizePostedBillItems(items = []) {
     .map((item) => ({
       details: String(item?.details || item?.description || item?.name || 'Fee item').trim(),
       amount: Number(item?.amount ?? item?.fee ?? 0),
-      serviceId: String(item?.serviceId || item?.service_id || item?.id || '').trim(),
-      catalog_item_id: String(item?.catalog_item_id ?? item?.catalogItemId ?? item?.id ?? item?.service_id ?? item?.serviceId ?? '').trim(),
+      serviceId: String(item?.catalog_item_id || item?.catalogItemId || item?.serviceId || item?.service_id || item?.id || '').trim(),
+      catalog_item_id: String(item?.catalog_item_id || item?.catalogItemId || item?.serviceId || item?.service_id || item?.id || '').trim(),
       is_optional: item?.is_optional ?? item?.isOptional ?? item?.optional ?? false,
       account_id: item?.account_id ?? item?.accountId,
       account_code: item?.account_code ?? item?.accountCode,
@@ -411,31 +413,35 @@ function studentNamesMatch(a, b) {
   return Boolean(n(a) && n(a) === n(b));
 }
 
+function validateBillAmounts(items) {
+  for (const item of items) {
+    const amount = item.amount ?? item.fee;
+    if (!String(amount ?? '').trim() || !Number.isFinite(Number(amount)) || Number(amount) < 0
+      || Number(Number(amount).toFixed(2)) !== Number(amount)) {
+      throw new Error('Every bill item needs a valid non-negative amount with at most two decimal places.');
+    }
+  }
+}
+
+const postingBills = new Set();
+
 function splitBillItemsForStudentLedger(items = []) {
-  const list = sanitizePostedBillItems(items);
   let tuitionFee = 0;
   let stationeryFee = 0;
-  const optionalServices = [];
   const stationeryBreakdown = [];
-  list.forEach((item) => {
-    const details = item.details.replace(/^OPTIONAL:\s*/i, '').trim();
-    const lower = item.details.toLowerCase();
-    // Optional eligibility comes from saved catalogue classification, not words
-    // such as "feeding" in an explicitly compulsory item's name.
-    if (/stationer|textbook|exercise book/.test(lower)) {
+  items.forEach(item => {
+    const details = item.details;
+    if (/stationer|textbook|exercise book/i.test(details)) {
       stationeryFee += Math.round(item.amount * 100);
-      stationeryBreakdown.push({
-        name: details.slice(0, 255) || 'Stationery',
-        cost: item.amount,
-      });
-      return;
+      stationeryBreakdown.push({ name: details.slice(0, 255) || 'Stationery', cost: item.amount });
+    } else {
+      tuitionFee += Math.round(item.amount * 100);
     }
-    tuitionFee += Math.round(item.amount * 100);
   });
   return {
     tuition_fee: tuitionFee / 100,
     stationery_fee: stationeryFee / 100,
-    optional_services: optionalServices,
+    optional_services: [],
     stationery_package_breakdown: stationeryBreakdown,
   };
 }
@@ -861,9 +867,31 @@ export const api = {
   setFormAssignments: (id, payload) => request('/academic/report-setup/form-assignments/' + encodeURIComponent(id), {
     method: 'PUT', body: JSON.stringify(payload),
   }),
-  setStaffAllocations: (id, teaching_assignments) => request('/staff/' + encodeURIComponent(id), {
-    method: 'PATCH', body: JSON.stringify({ teaching_assignments }),
-  }),
+  getAllocationStaff: async () => {
+    const response = await request('/sims/staff/list');
+    if (!Array.isArray(response?.staff)) throw new Error('Could not load the staff list.');
+    return response.staff;
+  },
+  getAllocationProfile: id => request('/sims/staff/' + encodeURIComponent(id)),
+  setStaffAllocations: async (id, pairs, previous, userId) => {
+    if (!['head_admin','admin','super_admin','sims_admin'].includes(getAuthUser()?.role)) throw Object.assign(new Error('Head Admin access is required.'),{status:403});
+    const path = '/sims/staff/' + encodeURIComponent(id);
+    const latest = await request(path);
+    if (latest.id !== id || !userId || latest.user_id !== userId || latest.is_active === false ||
+        JSON.stringify(staffPairs(latest)) !== JSON.stringify(previous))
+      throw new Error('Allocation or staff link changed. Reload the staff profile.');
+    const teaching_assignments = staffPairs({id, teaching_assignments:pairs});
+    if (!pairs.length || pairs.length > 50 || new Set(teaching_assignments.map(p=>JSON.stringify(p).toLowerCase())).size !== pairs.length)
+      throw new Error('Choose 1–50 distinct class and subject pairs.');
+    const reply = await request(path, {method:'PATCH', body:JSON.stringify({teaching_assignments})});
+    const returned = reply.staff || reply;
+    if (returned.id !== id || JSON.stringify(staffPairs(returned)) !== JSON.stringify(teaching_assignments))
+      throw new Error('The server did not confirm the requested pairs. Reload this profile.');
+    const saved = await request(path);
+    if (saved.id !== id || saved.user_id !== userId || JSON.stringify(staffPairs(saved)) !== JSON.stringify(teaching_assignments))
+      throw new Error('Could not confirm the complete allocation. Reload before editing again.');
+    return saved;
+  },
   getTerminalReportRemarks: async () => extractReportRemarks(await request('/academic/report-setup')),
   saveTerminalReportRemark: (studentId,payload) => request(`/academic/terminal-report-remarks/${encodeURIComponent(studentId)}`,{method:'PUT',body:JSON.stringify(payload)}),
   approveTerminalReportRemark: (remarkId,payload) => request(`/academic/terminal-report-remarks/${encodeURIComponent(remarkId)}/approve`,{method:'POST',body:JSON.stringify(payload)}),
@@ -2246,78 +2274,14 @@ export const api = {
   },
 
   getCatalog: async (collection) => {
+    if (['years','terms','subclasses'].includes(collection)) return readAll(request, '/academic/catalog/'+collection, {}, [collection,'items','results']);
+    if (collection === 'classes') return readAll(request, '/academic/catalog/classes', {}, ['classes', 'items', 'results']);
     if (collection === 'subjects') return readAll(request, '/academic/catalog/subjects', {}, ['subjects', 'items', 'results']);
     return await request(`/academic/catalog/${collection}`);
   },
 
   getTeachingAssignments: async () => {
     return readAll(request, '/academic/teaching-assignments', {}, ['assignments', 'teaching_assignments', 'items', 'results']);
-  },
-
-  saveTeachingAssignment: async (assignment = {}) => {
-    const classes = Array.isArray(assignment.classes) ? assignment.classes.map((value) => String(value || '').trim()).filter(Boolean) : [];
-    const subjects = Array.isArray(assignment.subjects) ? assignment.subjects.map((value) => String(value || '').trim()).filter(Boolean) : [];
-    const classAssigned = classes.join(', ');
-    const subject = subjects.join(', ');
-    const userId = String(assignment.userId || assignment.user_id || '').trim();
-    const staffRecordId = String(assignment.staffRecordId || '').trim();
-    const isUuid = (value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
-
-    if (!isUuid(userId) && !isUuid(staffRecordId)) {
-      throw new Error('This teacher is not linked to a database record, so the assignment cannot be saved.');
-    }
-
-    let savedUser = null;
-    let savedStaff = null;
-    let lastError = null;
-
-    if (isUuid(userId)) {
-      try {
-        savedUser = await request(`/users/${userId}`, {
-          method: 'PUT',
-          body: JSON.stringify({
-            subject: subject || null,
-            class_assigned: classAssigned || null,
-            assigned_class: classAssigned || null,
-          }),
-        });
-      } catch (err) {
-        lastError = err;
-      }
-    }
-
-    if (isUuid(staffRecordId) && staffRecordId !== userId) {
-      const staffBody = {};
-      if (classAssigned.length <= 100) staffBody.class_assigned = classAssigned || null;
-      if (subject && subject.length <= 100) staffBody.department = subject;
-      if (Object.keys(staffBody).length > 0) {
-        try {
-          savedStaff = await request(`/staff/${staffRecordId}`, {
-            method: 'PATCH',
-            body: JSON.stringify(staffBody),
-          });
-        } catch (err) {
-          if (!savedUser) lastError = err;
-        }
-      }
-    }
-
-    if (!savedUser && !savedStaff) {
-      throw lastError || new Error('The database did not save this teaching assignment.');
-    }
-
-    return {
-      id: userId || staffRecordId,
-      staffId: assignment.staffId || assignment.staff_id || '',
-      userId,
-      teacherName: assignment.teacherName || assignment.teacher_name || assignment.name || '',
-      role: assignment.role || '',
-      email: assignment.email || '',
-      classes,
-      subjects,
-      class_assigned: classAssigned,
-      subject,
-    };
   },
 
   createCatalogEntry: async (collection, name, metadata = {}) => {
@@ -2413,7 +2377,7 @@ export const api = {
     if (!studentId) {
       throw new Error('A student id is required to post an official academic bill.');
     }
-    if ((bill.items || []).some(item => !Number.isFinite(Number(item.amount ?? item.fee ?? 0)))) throw new Error('Every bill item needs a valid amount.');
+    validateBillAmounts(bill.items || []);
     const items = sanitizePostedBillItems(bill.items);
     if (!items.length || items.some(item => !Number.isFinite(item.amount) || item.amount < 0)) {
       throw new Error('Bill items must contain valid non-negative amounts.');
@@ -2431,27 +2395,40 @@ export const api = {
       student_id: studentId,
       academic_year: academicYear.slice(0, 50),
       term: normalizeBillTerm(bill.term),
-      class_level: classLevelForBillPost(bill.class_level || bill.classLevel),
+      class_level: bill.catalogueClass || classLevelForBillPost(bill.class_level || bill.classLevel),
       tuition_fee: split.tuition_fee,
       stationery_fee: split.stationery_fee,
       items_breakdown: compulsoryBillBreakdown(items),
       optional_services: split.optional_services,
       arrears_brought_forward: Number(bill.arrears_brought_forward || 0) || 0,
       scholarship_discount: Number(bill.scholarship_discount || 0) || 0,
-      total_payable: totalPayable,
+      total_payable: Math.round(totalPayable * 100) / 100,
       billed_by: String(bill.billed_by || bill.billedBy || getUserFullName() || 'Accounts Office').slice(0, 255) || 'Accounts Office',
       due_date: billDueDate(bill.due_date || bill.dueDate),
     };
     if (split.stationery_package_breakdown.length) {
       payload.stationery_package_breakdown = split.stationery_package_breakdown;
     }
-    const saved = await request('/finance/bills/student', {
-      method: 'POST',
-      headers: { 'Idempotency-Key': await stableBillKey(payload) },
-      body: JSON.stringify(payload),
-    });
+    const scope = JSON.stringify([getAuthToken(), studentId, payload.academic_year, payload.term]);
+    if (postingBills.has(scope)) throw new Error('This student bill is already being posted. Refresh the ledger before retrying.');
+    postingBills.add(scope);
+    let saved;
+    try {
+      saved = await request('/finance/bills/student', {
+        method: 'POST',
+        headers: { 'Idempotency-Key': await stableBillKey(payload) },
+        body: JSON.stringify(payload),
+      });
+    } finally {
+      postingBills.delete(scope);
+    }
     const record = saved.bill || saved.data?.bill || saved.data || saved;
     const savedTotal = record.total_billed ?? record.total_payable ?? record.total_amount;
+    if (record.success === false || (record.academic_year && record.academic_year !== payload.academic_year)
+      || (record.term && record.term !== payload.term)
+      || (record.student_uuid && record.student_code && ![record.student_uuid, record.student_code].includes(studentId))) {
+      throw new Error('The server did not confirm the requested learner and period. Reconcile the ledger before retrying.');
+    }
     if (!(record.bill_id || record.id) || savedTotal == null || !Number.isFinite(Number(savedTotal))) {
       throw new Error('The backend did not confirm the saved bill ID and amount. Refresh the ledger before retrying.');
     }
@@ -2483,10 +2460,13 @@ export const api = {
     academicYear,
     billedBy,
     dueDate,
+    verifyCatalogue = false,
     useBatch = false,
     excludeStudentIds = [],
     billTemplateId,
   } = {}) => {
+    assertCompulsoryInitialBill(items);
+    validateBillAmounts(items);
     const sanitizedItems = sanitizePostedBillItems(items);
     const total = Number(totalAmount) || sanitizedItems.reduce((sum, item) => sum + item.amount, 0);
     const result = { posted: 0, skipped: 0, failed: 0, errors: [], billIds: [], postedStudentKeys: [] };
@@ -2566,10 +2546,21 @@ export const api = {
       return result;
     }
 
+    const catalogues = new Map();
     const postOfficialStudentBill = async (student = {}) => {
       const ids = billStudentIdCandidates(student);
       if (!ids.length) {
         throw new Error(`No database student id for ${student.fullName || student.studentName || 'student'}`);
+      }
+      const year = student.billingAcademicYear || academicYear;
+      const academicTerm = normalizeBillTerm(student.billingTerm || term);
+      let catalogue;
+      if (verifyCatalogue) {
+        const key = JSON.stringify([year, academicTerm]);
+        if (!catalogues.has(key)) catalogues.set(key, api.getFeeTemplates({ academicYear: year, academicTerm }));
+        const snapshot = await catalogues.get(key);
+        if (snapshot.academicYear !== year || snapshot.academicTerm !== academicTerm) throw new Error('Fee catalogue period mismatch.');
+        catalogue = resolveBillCatalogue(snapshot, student, classLevel, sanitizedItems, verifyCatalogue === 'individual' && targets.length === 1);
       }
       let lastError = null;
       for (const studentId of ids) {
@@ -2577,7 +2568,8 @@ export const api = {
           const response = await api.postStudentAcademicBill({
             student_id: studentId,
             class_level: student.level || student.classLevel || classLevel,
-            items: sanitizedItems,
+            catalogueClass: catalogue?.key,
+            items: catalogue?.lines || sanitizedItems,
             total_amount: total,
             term: student.billingTerm || term,
             academic_year: student.billingAcademicYear || academicYear,
@@ -2590,6 +2582,9 @@ export const api = {
             const locked = new Error('The financial accounting period is currently locked. Bills cannot be posted until it is unlocked.');
             locked.status = 400;
             throw locked;
+          }
+          if (error.status === 409 && /Bill for student .+ already exists \(Invoice: .+\)/i.test(error.message)) {
+            return { alreadyBilled: true, studentId };
           }
           lastError = error;
           if (isStudentMissingError(error)) continue;
@@ -2619,7 +2614,7 @@ export const api = {
           result.posted += 1;
           result.postedStudentKeys.push(value.studentKey);
           const savedBill = value.response?.bill || value.response?.data?.bill || value.response?.data || value.response;
-          const billId = savedBill?.bill_id || savedBill?.id;
+          const billId = savedBill?.fee_id || savedBill?.bill_id || savedBill?.id;
           if (billId) result.billIds.push(billId);
         }
       } else {
@@ -2719,43 +2714,11 @@ export const api = {
     });
   },
 
-  createBulkExamRegistration: async (examData = {}) => {
-    const studentIds = (examData.studentIds || examData.student_ids || examData.students || [])
-      .map((student) => {
-        if (student && typeof student === 'object') {
-          return [student.studentUuid, student.id, student.studentId, student.student_id]
-            .map((value) => String(value || '').trim())
-            .find((value) => isUuid(value)) || '';
-        }
-        return isUuid(student) ? String(student).trim() : '';
-      })
-      .filter(Boolean)
-      .slice(0, 1000);
-    const subjects = (Array.isArray(examData.subjects) ? examData.subjects : [])
-      .map((subject) => String(subject || '').trim())
-      .filter(Boolean)
-      .slice(0, 30);
-    const classLevel = String(examData.classLevel || examData.class_level || '').trim();
-    const examType = String(examData.examType || examData.exam_type || '').trim();
-    const examCenter = String(examData.examCenter || examData.exam_center || '').trim();
-    if (!studentIds.length) {
-      throw new Error('None of the selected students have a database id, so the class cannot be registered.');
-    }
-    if (!subjects.length || !classLevel || !examType || !examCenter) {
-      throw new Error('Class, exam type, exam hall, and at least one subject are required.');
-    }
-    return await request('/exams/register/bulk', {
-      method: 'POST',
-      body: JSON.stringify({
-        class_level: classLevel.slice(0, 50),
-        ...(examData.subClass ? { class_section: examData.subClass } : {}),
-        academic_year: examData.academicYear || examData.academic_year || null,
-        term: examData.term || null,
-        exam_type: examType.slice(0, 100),
-        exam_center: examCenter.slice(0, 150),
-        subjects,
-        student_ids: studentIds,
-      }),
+  createBulkExamRegistration: async input => {
+    if (!isUuid(input.idempotencyKey)) throw new Error('Confirm this selection before registering.');
+    return request('/exams/register/bulk', {
+      method:'POST', headers:{'Idempotency-Key':input.idempotencyKey},
+      body:JSON.stringify(bulkPayload(input)),
     });
   },
 
