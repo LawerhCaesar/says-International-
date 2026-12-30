@@ -38,3 +38,14 @@ test("a sheet envelope ID cannot replace a missing saved score UUID", () => {
   assert.equal(record.id, undefined);
   assert.equal(record.backendId, undefined);
 });
+
+test('approved and published records retain their saved grade and remark across normalization', () => {
+  for (const state of [{status:'Approved'},{status:'Published'},{is_published:true}]) {
+    const raw = {...state,total_score:82,exam_score:42,grade:'A',letter_grade:null,remarks:'Excellent'};
+    const saved = normalizeAssessment(raw);
+    assert.equal(saved.grade,'A');
+    assert.equal(saved.remarks,'Excellent');
+    assert.equal(normalizeAssessment({...raw,grade:null}).grade,'');
+    assert.equal(normalizeAssessment({...raw,grade:3,letter_grade:'B'}).grade,'3');
+  }
+});

@@ -107,6 +107,17 @@
   }
 }
 @media print {
+  /* The modal's print copy is a body portal. Native printing can outlive
+     the click handler, so isolate it for the entire print media lifecycle. */
+  body:has(> .accounting-print > .assessment-report-output) > :not(.accounting-print:has(> .assessment-report-output)) {
+    display: none !important;
+  }
+  body > .accounting-print:has(> .assessment-report-output) {
+    display: block !important;
+    color: #000;
+    background: #fff;
+    font: 12px Arial, sans-serif;
+  }
   .accounting-print .assessment-report-output {
     container-type: normal;
     padding: 0;
@@ -115,8 +126,13 @@
   }
   .assessment-report-output .assessment-report-sheet {
     margin: 0;
-    padding: 12px 0 0;
+    padding: 5mm 8mm;
     border-radius: 0;
+  }
+  .terminal-sheet-title h2::after {
+    content: ' · Preview';
+    font-size: 11pt;
+    color: #475569;
   }
   .terminal-sheet-scroll { overflow: visible; }
   .assessment-report-sheet .terminal-sheet-marks { min-width: 0; font-size: 9pt; }

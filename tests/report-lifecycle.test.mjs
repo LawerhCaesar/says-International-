@@ -56,3 +56,18 @@ test('only a complete approved scale or saved letter supplies alphabetical grade
   configureGradingBands(SCHOOL_GRADING_BANDS);
   assert.equal(displayGrade('1',85),'1');
 });
+
+test('historical grading never depends on the active nine-band scale', () => {
+  const letters = ['A','B+','B','C+','C','D+','D','E','F'];
+  try {
+    for (const configured of [false,true]) {
+      configureGradingBands(SCHOOL_GRADING_BANDS.map((band,i) => ({...band,letter: configured ? letters[i] : ''})));
+      assert.equal(displayGrade('A',82,null),'A');
+      assert.equal(displayGrade(null,82,null),'N/A');
+      for (const [i,band] of SCHOOL_GRADING_BANDS.entries()) {
+        assert.equal(displayGrade(Number(band.grade),82,null),band.grade);
+        assert.equal(displayGrade(band.grade,82,letters[i]),band.grade+' / '+letters[i]);
+      }
+    }
+  } finally { configureGradingBands(SCHOOL_GRADING_BANDS); }
+});

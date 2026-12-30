@@ -152,8 +152,8 @@ export function LecturerGrades({ initialTarget, onOpenScoreSheet, assignedClasse
         classScore,
         examScore,
         totalScore,
-        grade: entry?.grade || proficiencyGrade(totalScore), letterGrade: entry?.letterGrade,
-        remarks: totalScore != null ? proficiencyRemark(totalScore) : (hasClass ? 'Class score recorded' : MISSING_SCORE),
+        grade: entry?.grade ?? '', letterGrade: entry?.letterGrade,
+        remarks: totalScore != null ? entry?.remarks || MISSING_SCORE : (hasClass ? 'Class score recorded' : MISSING_SCORE),
         status: entry?.status || (hasScore ? 'Class Score Recorded' : 'Not Entered'),
         declineNote: entry?.declineNote,
         entry

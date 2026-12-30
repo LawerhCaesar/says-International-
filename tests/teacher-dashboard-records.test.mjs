@@ -11,9 +11,9 @@ test('attendance counts recorded days once, preserves real zero and does not inv
  assert.equal(attendanceFromRecords(student,[{...records[0],academic_year:'2025/2026'}],scope).value,null);
 });
 test('saved roster and current approved grades fill incomplete dashboard projections',()=>{
- const record={studentId:'learner-1',subject:'Mathematics',classLevel:'KG 2',term:'Term 1',year:'2026/2027',score:82,status:'Approved'};
+ const record={studentId:'learner-1',subject:'Mathematics',classLevel:'KG 2',term:'Term 1',year:'2026/2027',score:82,grade:'A',status:'Approved'};
  const [row]=teacherDashboardRows({students:[student],dashboardStudents:[{id:'CODE-1',name:'Test Learner',class:'KG 2',mathGrade:'N/A',sciGrade:'—'}],classes:['KG 2'],results:[record,{...record,subject:'Science',year:'2025/2026',score:99}],scope});
- assert.equal(row.mathGrade,'1');assert.equal(row.sciGrade,'N/A');assert.equal(row.attendance,null);
+ assert.equal(row.mathGrade,'A');assert.equal(row.sciGrade,'N/A');assert.equal(row.attendance,null);
  const pending=teacherDashboardRows({students:[student],classes:['KG 2'],results:[{...record,status:'Pending Approval'}],scope});assert.equal(pending[0].mathGrade,'N/A');
 });
 test('official saved attendance zero/percentage survives and unassigned sections stay excluded',()=>{

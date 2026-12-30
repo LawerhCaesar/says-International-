@@ -1,6 +1,5 @@
 import { canonicalSchoolClass } from './classLabelMatch.js';
 import { normalizeAssessment } from './assessmentRules.js';
-import { proficiencyGrade, proficiencyRemark } from './schoolGrading.js';
 
 const text = value => String(value || '').trim();
 const key = value => text(value).toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -58,7 +57,7 @@ export function terminalReportsFromRecords({ records, students, scope, settings 
   for (const report of result) {
     const totals = report.rows.map(r=>r.total).filter(n=>n!==null);
     const total = totals.reduce((sum,n)=>sum+n,0);
-    report.summary = {subject_count:report.rows.length,total_score:totals.length?Number(total.toFixed(2)):null,average_score:totals.length?Number((total/totals.length).toFixed(2)):null,grade:totals.length?proficiencyGrade(total/totals.length):null};
+    report.summary = {subject_count:report.rows.length,total_score:totals.length?Number(total.toFixed(2)):null,average_score:totals.length?Number((total/totals.length).toFixed(2)):null,grade:null};
   }
   // Cohort ranks need a server-calculated complete cohort; do not rank this local subset.
   return result;

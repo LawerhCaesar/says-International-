@@ -13,7 +13,7 @@ import { requiresItemDisbursement } from '../lib/pvDisbursementItems.js';
 import { voucherNotifications } from '../lib/pvNotifications.js';
 import { sameStudentIdentity, studentDisplayCode } from '../lib/studentIdentity.js';
 import { validateAcademicSettings } from '../lib/assessmentRules.js';
-import { proficiencyRemark, proficiencyGrade, configureGradingBands } from '../lib/schoolGrading.js';
+import { proficiencyRemark, displayGrade, configureGradingBands } from '../lib/schoolGrading.js';
 import { approvedResults } from '../lib/approvedResults.js';
 import React, { createContext, useContext, useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import { api, extractStudentList, extractExamRegistrations, mapExamRegistration, getUserFullName, hasLiveDatabaseSession, getAuthToken, getAuthUser, mapScoreSheetEntry } from '../services/api';
@@ -1216,9 +1216,9 @@ export function buildStudentTranscriptData(student, results = []) {
       classScore,
       examScore,
       total,
-      grade: proficiencyGrade(total),
+      grade: displayGrade(entry.grade, total, entry.letterGrade),
       gpaPoint: gpaPoint == null ? MISSING_SCORE : gpaPoint,
-      remark: proficiencyRemark(total),
+      remark: entry.remarks || MISSING_SCORE,
       status: entry.status,
     };
   });

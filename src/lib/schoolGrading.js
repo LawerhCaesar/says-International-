@@ -41,12 +41,12 @@ export function proficiencyGrade(score) {
   return activeBands.find(band => value >= band.min)?.grade || 'N/A';
 }
 
-// Letter equivalents must come from the school's approved scale or saved report.
+// Only unsaved score previews may consult the current grading policy.
 export function displayGrade(grade, score, savedLetter, preview = false) {
-  const numeric = /^[1-9]$/.test(String(grade)) ? String(grade) : proficiencyGrade(score);
-  const explicitLetter = /^[a-z][+-]?$/i.test(String(grade)) ? String(grade) : '';
-  const band = activeBands.find(item => String(item.grade) === numeric);
-  const letter = savedLetter || explicitLetter || (preview && (band?.letter || band?.letter_grade));
-  if (numeric === 'N/A') return letter || numeric;
-  return letter ? numeric + ' / ' + letter : numeric;
+  const saved = String(grade ?? '').trim();
+  const primary = saved || (preview ? proficiencyGrade(score) : '');
+  const band = preview && activeBands.find(item => item.grade === primary);
+  const letter = String(savedLetter ?? '').trim() || band?.letter || '';
+  if (!primary || primary === 'N/A') return letter || 'N/A';
+  return letter && letter !== primary ? primary + ' / ' + letter : primary;
 }

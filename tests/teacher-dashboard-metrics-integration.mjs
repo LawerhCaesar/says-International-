@@ -7,8 +7,8 @@ try {
  const page=await browser.newPage({viewport:{width:1600,height:1200}});page.setDefaultTimeout(15000);
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  const students=Array.from({length:4},(_,i)=>({id:`11111111-1111-4111-8111-${String(i+1).padStart(12,'0')}`,student_id_code:`TEST-KG2-${i+1}`,full_name:`TEST LEARNER ${i+1}`,class_level:'Kindergarten 2',sub_class:'Kindergarten 2A',...(i===3?{attendance_percent:75}:{})}));
- const base={class_level:'KG 2',academic_year:'2026/2027',term:'Term 1',class_score:40,exam_score:42,total_score:82,status:'Approved'};
- const records=[{...base,id:'math-1',student_id:students[0].id,subject:'Mathematics'},{...base,id:'science-1',student_id:students[0].id,subject:'Integrated Science',total_score:70},{...base,id:'math-2',student_id:students[1].id,subject:'Mathematics',class_score:0,exam_score:0,total_score:0},{...base,id:'pending',student_id:students[2].id,subject:'Mathematics',status:'Pending Approval'}];
+ const base={class_level:'KG 2',academic_year:'2026/2027',term:'Term 1',class_score:40,exam_score:42,total_score:82,grade:'1',status:'Approved'};
+ const records=[{...base,id:'math-1',student_id:students[0].id,subject:'Mathematics'},{...base,id:'science-1',student_id:students[0].id,subject:'Integrated Science',total_score:70,grade:'3'},{...base,id:'math-2',student_id:students[1].id,subject:'Mathematics',class_score:0,exam_score:0,total_score:0,grade:'9'},{...base,id:'pending',student_id:students[2].id,subject:'Mathematics',status:'Pending Approval'}];
  const logs=[['2026-11-20','Present'],['2026-11-20','Check Out'],['2026-11-21','Absent'],['2026-11-22','Present']].map(([date,status],i)=>({id:`event-${i}`,student_id:students[0].id,date,status}));
  logs.push({id:'absent-2',student_id:students[1].id,date:'2026-11-22',status:'Absent'});
  let attendanceReads=0,denyAttendance=false;

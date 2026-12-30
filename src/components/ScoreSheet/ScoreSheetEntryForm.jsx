@@ -281,10 +281,12 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
   const test50 = Number((totalTest / CLASS_TEST_TOTAL_MAX * classWeight).toFixed(2));
   const exams50 = Number((Number(examsScore || 0) / 100 * examWeight).toFixed(2));
   const totalScore = Number((test50 + exams50).toFixed(2));
-  const previewBand = { grade: displayGrade(proficiencyGrade(totalScore), totalScore, null, true), remarks: proficiencyRemark(totalScore) };
+  const previewBand = published
+    ? { grade: displayGrade(savedEntry?.grade, savedEntry?.score, savedEntry?.letterGrade), remarks: savedEntry?.remarks || '' }
+    : { grade: displayGrade(proficiencyGrade(totalScore), totalScore, null, true), remarks: proficiencyRemark(totalScore) };
   const completeMarks = [arrivalTest, test1, test2, test3, examsScore].every(value => value !== '' && value !== null && value !== undefined && Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 100);
-  const grade = completeMarks ? previewBand?.grade || '' : '';
-  const remarks = completeMarks ? previewBand?.remarks || '' : 'Enter all class and exam marks to calculate the grade.';
+  const grade = published || completeMarks ? previewBand?.grade || '' : '';
+  const remarks = published || completeMarks ? previewBand?.remarks || '' : 'Enter all class and exam marks to calculate the grade.';
 
   const buildEntry = (submitKind) => {
     const submittingExam = submitKind === 'exam';
@@ -575,14 +577,14 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
             </button>
           )}
           {selectedStudent.placementError && <p role="alert">{selectedStudent.placementError}</p>}
-          {completeMarks && subject && <details style={{padding:12,background:'#f0fdf4'}}>
+          {!published && completeMarks && subject && <details style={{padding:12,background:'#f0fdf4'}}>
             <summary style={{cursor:'pointer',fontWeight:700}}>Preview assessment before submission</summary>
             <p>{selectedStudent.fullName || selectedStudent.name} · {subClass || cls} · {subject} · {year} · {term}</p>
             <p>Continuous assessment {test50} / {classWeight} · Exam {exams50} / {examWeight} · Aggregate {totalScore} / 100</p>
             <p>Grade {grade} · {remarks}</p>
             {teacherNote && <p>{teacherNote}</p>}
           </details>}
-          {completeMarks && <p>School grading preview: Grade {grade} · {remarks} (unsaved; official grade comes from the backend).</p>}
+          {!published && completeMarks && <p>School grading preview: Grade {grade} · {remarks} (unsaved; official grade comes from the backend).</p>}
           {studentKey && !subjects.length && !registrations.loading && !lookupError && !registered && onRegister && (
             <button type="button" onClick={() => onRegister({ classLevel: cls, subClass, year, term, studentId: studentKey })}
               style={{ padding: '8px 12px', border: 0, borderRadius: 6, background: '#075985', color: 'white', cursor: 'pointer' }}>

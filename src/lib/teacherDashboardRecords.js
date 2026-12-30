@@ -1,5 +1,5 @@
 import { gradeMarks, findGradeEntry } from './gradeRoll.js';
-import { proficiencyGrade } from './schoolGrading.js';
+import { displayGrade } from './schoolGrading.js';
 import { studentInAssignedClass } from './teacherClassAssignments.js';
 const key=value=>String(value || '').trim().toLowerCase();
 const identity=student=>[student.id,student.studentId,student.student_id,student.studentUuid,student.student_uuid,student.studentCode,student.student_code].filter(Boolean).map(key);
@@ -37,7 +37,9 @@ function subjectGrade(student,results,family,scope,settings) {
   });
   const entry=findGradeEntry(candidates,{...scope,subject:'All Subjects'});
   const marks=gradeMarks(entry,settings);
-  return marks.totalScore===null?null:proficiencyGrade(marks.totalScore);
+  if (marks.totalScore === null || !entry) return null;
+  const grade = displayGrade(entry.grade, marks.totalScore, entry.letterGrade ?? entry.letter_grade);
+  return validGrade(grade) ? grade : null;
 }
 export function teacherDashboardRows({students=[],dashboardStudents=[],classes=[],results=[],attendance=[],scope={},settings={}}) {
   const roster=[...students];
