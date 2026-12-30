@@ -1,3 +1,4 @@
+import { usePeriodRegistrations } from '../../data/usePeriodRegistrations';
 import SchoolPrintHeader from '../School/SchoolPrintHeader';
 import SchoolContactDetails from '../School/SchoolContactDetails';
 import ViewportModal from '../Modal/ViewportModal';
@@ -50,7 +51,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
   const {
     academicSettings,
     onboardedStudents,
-    examRegistrations,
+    examRegistrations, syncErrors,
     registerIndividualExam,
     registerClassExams,
     cancelExamRegistration,
@@ -61,7 +62,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
 
   const allStudents = propStudents || onboardedStudents || [];
   const { levels, sections } = examClasses(assignedClasses, allStudents, classLevels);
-  const currentRegistrations = examRegistrations || [];
+
 
   const [activeTab, setActiveTab] = useState('individual'); // 'individual' | 'bulk' | 'roster'
   const [isPrintingRoster, setIsPrintingRoster] = useState(false);
@@ -70,8 +71,17 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
   const [indivSearch, setIndivSearch] = useState('');
   const [indivSort, setIndivSort] = useState('AZ'); // 'AZ' | 'ZA' | 'Class'
   const [selectedStudentId, setSelectedStudentId] = useState(initialTarget?.studentId || '');
-  const [indivYear, setIndivYear] = useState(initialTarget?.year || academicSettings?.academicYear || '2026/2027');
-  const [indivTerm, setIndivTerm] = useState(initialTarget?.term || academicSettings?.academicTerm || 'Term 1');
+  const [indivYearChoice, setIndivYear] = useState(initialTarget?.year || '');
+  const indivYear = indivYearChoice || academicSettings?.academicYear || '';
+  const [indivTermChoice, setIndivTerm] = useState(initialTarget?.term || '');
+  const indivTerm = indivTermChoice || academicSettings?.academicTerm || '';
+  const [bulkYearChoice, setBulkYear] = useState(initialTarget?.year || '');
+  const bulkYear = bulkYearChoice || academicSettings?.academicYear || '';
+  const [bulkTermChoice, setBulkTerm] = useState(initialTarget?.term || '');
+  const bulkTerm = bulkTermChoice || academicSettings?.academicTerm || '';
+  const registrations = usePeriodRegistrations({ academicSettings, examRegistrations, syncErrors },
+    activeTab === 'bulk' ? bulkYear : indivYear, activeTab === 'bulk' ? bulkTerm : indivTerm);
+  const currentRegistrations = registrations.rows;
   const [indivExamType, setIndivExamType] = useState(EXAM_TYPES[0]);
   const [indivCenter, setIndivCenter] = useState(EXAM_CENTERS[0]);
   const [indivIndexNum, setIndivIndexNum] = useState('');
@@ -135,8 +145,6 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
   const [requestedClass, setBulkClass] = useState(initialTarget?.classLevel || '');
   const bulkClass = levels.includes(requestedClass) ? requestedClass : levels[0] || '';
   const [bulkSection, setBulkSection] = useState(initialTarget?.subClass || 'All');
-  const [bulkYear, setBulkYear] = useState(initialTarget?.year || academicSettings?.academicYear || '2026/2027');
-  const [bulkTerm, setBulkTerm] = useState(initialTarget?.term || academicSettings?.academicTerm || 'Term 1');
   const [bulkExamType, setBulkExamType] = useState(EXAM_TYPES[0]);
   const [bulkCenter, setBulkCenter] = useState(EXAM_CENTERS[0]);
   // Bulk starts with all subjects pre-selected
@@ -590,7 +598,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
             >
               <option value="">-- Choose Student Candidate from Filtered List ({filteredAllStudents.length}) --</option>
               {filteredAllStudents.map((s) => {
-                const isReg = currentRegistrations.some(r => r.studentId === (s.studentId || s.id));
+                const isReg = currentRegistrations.some(r => [s.id,s.studentId,s.studentUuid].includes(r.studentId));
                 return (
                   <option key={s.id || s.studentId} value={s.id || s.studentId}>
                     {isReg ? '✓ ' : ''}{s.fullName} ({s.studentId}) — {s.level || 'Unassigned'}{s.gender ? ` · ${s.gender}` : ''}
@@ -836,7 +844,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
                     {classStudents.map((s, idx) => {
                       const cleanLevel = (bulkClass || 'CLASS').replace(/\s+/g, '').toUpperCase();
                       const generatedIndex = `${bulkPrefix}${cleanLevel}-${String(idx + 1).padStart(3, '0')}`;
-                      const isAlreadyReg = currentRegistrations.some(r => r.studentId === (s.studentId || s.id));
+                      const isAlreadyReg = currentRegistrations.some(r => [s.id,s.studentId,s.studentUuid].includes(r.studentId));
                       return (
                         <tr key={s.id || s.studentId} style={{ borderBottom: '1px solid #334155' }}>
                           <td style={{ padding: '8px 12px', color: '#94a3b8' }}>{idx + 1}</td>

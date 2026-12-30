@@ -81,6 +81,7 @@ export function scoreSubjects({subjects = [], teachingAssignments = [], examRegi
 export function periodPlacement(student, registrations, scope) {
   const rows = registrations.filter(row => matchesRegistration(row, { ...scope, classLevel: '' }, student)
     && (!scope.subject || row.subjects?.some(subject => text(subject) === text(scope.subject))));
+  if (rows.length > 1) throw new Error('Conflicting period registrations. Ask the administrator to reconcile duplicate registrations.');
   const levels = new Set();
   const sections = new Set();
   for (const row of rows) {

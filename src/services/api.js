@@ -302,9 +302,10 @@ export function mapExamRegistration(raw, fallback = {}) {
   return {
     id: id || studentId,
     studentId,
+    studentCode: source.student_code || source.student_id_code || source.studentCode || fallback.studentCode || '',
     studentName: source.student_name || source.studentName || fallback.studentName || '',
     classLevel: source.class_level || source.classLevel || fallback.classLevel || '',
-    subClass: source.sub_class || source.sub_class_level || source.subClass || source.class_section || source.section || fallback.subClass || fallback.classSection || '',
+    subClass: source.sub_class || source.sub_class_level || source.subClassLevel || source.subClass || source.class_section || source.section || fallback.subClass || fallback.classSection || '',
     gender: source.gender || source.sex || fallback.gender || '',
     academicYear: source.academic_year || source.academicYear || fallback.academicYear || '',
     term: source.term || fallback.term || '',
@@ -521,8 +522,12 @@ async function runInChunks(items, worker, size = 5) {
 }
 
 // Score sheet entries carry the full class-test breakdown so a saved sheet can be reopened and edited
-function scoreSheetPayload(entry) {
+export function scoreSheetPayload(entry) {
+  if (!['class', 'exam'].includes(entry.submitKind) || !entry.entryKey)
+    throw new Error('A score entry key and class or exam submission are required.');
   const raw = rawAssessment(entry);
+  if (!raw.hasBreakdown || raw.max !== 100) throw new Error('Enter all four raw tests out of 100.');
+  if (entry.submitKind === 'exam' && raw.examScore == null) throw new Error('Enter the exam mark before submitting.');
   const subCls = entry.subClass || entry.sub_class || entry.subClassLevel || entry.classSection;
   return {
     entry_key: entry.entryKey || entry.entry_key,
@@ -536,9 +541,6 @@ function scoreSheetPayload(entry) {
     instructor: entry.instructor,
     exam_date: entry.examDate || entry.exam_date,
     score_format: 'raw',
-    class_test_max: raw.max,
-    class_test_total_max: entry.classTestTotalMax,
-    exam_score_max: entry.examScoreMax,
     scores: [
       {
         student_id: entry.studentId || entry.student_id,
@@ -549,7 +551,7 @@ function scoreSheetPayload(entry) {
         class_test_1: raw.marks[1],
         class_test_2: raw.marks[2],
         class_test_3: raw.marks[3],
-        class_test_total: entry.classTestTotal == null ? null : Number(entry.classTestTotal),
+        class_test_total: raw.marks.reduce((sum, mark) => sum + mark, 0),
         class_score: raw.classScore,
         exam_score: raw.examScore,
         teacher_note: entry.teacherNote ?? entry.teacher_note ?? '',
@@ -2359,13 +2361,6 @@ export const api = {
   },
 
   getScoreSheet: (id) => request(`/sims/score-sheets/${encodeURIComponent(id)}`),
-  updateScoreSheet: async (entryId, entry) => {
-    const raw = rawAssessment(entry);
-    if (raw.hasBreakdown) return api.saveScoreSheet(entry);
-    return request(`/sims/score-sheets/${encodeURIComponent(entryId)}`, {
-      method: 'PATCH', body: JSON.stringify({ class_score: raw.classScore, exam_score: raw.examScore, score_format: 'raw' }),
-    });
-  },
   publishScoreSheet: (id) => request(`/sims/test-results/${encodeURIComponent(id)}/publish`, { method: 'POST' }),
 
   createSecurityAlert: async (alert) => {
@@ -2695,8 +2690,9 @@ export const api = {
     });
   },
 
-  getExamRegistrations: async () => {
-    return await request('/exams/registrations');
+  getExamRegistrations: async (period) => {
+    if (period && (!period.academic_year || !period.term)) throw new Error('Choose an academic year and term.');
+    return request('/exams/registrations' + (period ? '?' + new URLSearchParams(period) : ''), { cache: 'no-store' });
   },
 
   createExamRegistration: async (examData = {}) => {
@@ -2780,3 +2776,23 @@ export const api = {
     });
   },
 };
+
+
+export async function downloadIssuedReport(id) {
+  const token = getAuthToken();
+  if (!token || !id) throw new Error('Sign in to open the issued report.');
+  const response = await fetch(API_BASE_URL + '/academic/terminal-reports/' + encodeURIComponent(id) + '/artifact', {
+    headers: { Authorization: 'Bearer ' + token, Accept: 'application/pdf' },
+    cache: 'no-store',
+  });
+  if (!response.ok || !/^application\/pdf\b/i.test(response.headers.get('content-type') || ''))
+    throw new Error('The issued PDF is unavailable. Check access and try again.');
+  const blob = await response.blob();
+  if (token !== getAuthToken() || await blob.slice(0, 5).text() !== '%PDF-')
+    throw new Error('The session changed or the PDF was invalid.');
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = 'terminal-report-' + id + '.pdf';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}

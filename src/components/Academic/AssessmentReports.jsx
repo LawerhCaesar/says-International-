@@ -1,3 +1,4 @@
+import { reportAccess } from '../../lib/reportLifecycle';
 import ReportDecision from './ReportDecision';
 import SubjectReports from './SubjectReports';
 import TerminalReportRemarks from './TerminalReportRemarks';
@@ -26,7 +27,9 @@ function TerminalReports({ title }) {
   const [scope, setScope] = useState({ academic_year:academicSettings.academicYear || '', term:academicSettings.academicTerm || '', class_level:'', student_id:'', subject:'' });
   const [report, setReport] = useState(null), [error,setError] = useState(''), [busy,setBusy] = useState(false);
   const lock = useRef(false);
-  const canReview=['admin','head_admin'].includes(String(getAuthUser()?.role || '').toLowerCase());
+  const user = getAuthUser();
+  const canReview = reportAccess(user).reviewer;
+  const canReviewRemarks = canReview || user?.role === 'head_admin';
   const remarkPeriod=JSON.stringify([scope.academic_year,scope.term,scope.class_level]);
   const activeRemarkPeriod=useRef(remarkPeriod);activeRemarkPeriod.current=remarkPeriod;
   const onRemarkRecords=records=>{if(activeRemarkPeriod.current===remarkPeriod)setReport(current=>current?{...current,reports:mergeApprovedRemarks(current.reports,records,scope)}:current);};
@@ -75,7 +78,7 @@ function TerminalReports({ title }) {
       <div className="assessment-report-actions"><span>Only approved results appear on reports.</span><button className="assessment-preview-button" disabled={busy}><Search size={16}/>{busy?'Loading results…':'Preview report'}</button></div>
     </fieldset></form>
     {error && <p role="alert" className="assessment-report-error">{error}</p>}
-    {report ? <><div className="assessment-report-result-toolbar"><strong>{report.reports.length} report{report.reports.length===1?'':'s'} ready</strong><button disabled={!report.reports.length} onClick={printDocument}><Printer size={16}/> Print / Save PDF</button></div>{report.reports.length?content:<p className="assessment-report-empty">No approved assessments match this selection.</p>}{canReview && report.reports.some(item=>item.student_id) && <TerminalReportRemarks key={remarkPeriod} reports={report.reports.filter(item=>item.student_id)} scope={scope} canReview onRecords={onRemarkRecords} />}{canReview && !scope.subject && <ReportDecision key={remarkPeriod} reports={report.reports.filter(item=>item.student_id)} scope={scope} reviewer />}<PrintDocument>{content}</PrintDocument></> : !error && <div className="assessment-report-placeholder"><BookOpen size={28}/><strong>Your report preview will appear here</strong><span>Select your filters above to get started.</span></div>}
+    {report ? <><div className="assessment-report-result-toolbar"><strong>{report.reports.length} report{report.reports.length===1?'':'s'} ready</strong><button disabled={!report.reports.length} onClick={printDocument}><Printer size={16}/> Print / Save PDF</button></div>{report.reports.length?content:<p className="assessment-report-empty">No approved assessments match this selection.</p>}{canReviewRemarks && report.reports.some(item=>item.student_id) && <TerminalReportRemarks key={remarkPeriod} reports={report.reports.filter(item=>item.student_id)} scope={scope} canReview onRecords={onRemarkRecords} />}{canReview && !scope.subject && <ReportDecision key={remarkPeriod} reports={report.reports.filter(item=>item.student_id)} scope={scope} reviewer />}<PrintDocument>{content}</PrintDocument></> : !error && <div className="assessment-report-placeholder"><BookOpen size={28}/><strong>Your report preview will appear here</strong><span>Select your filters above to get started.</span></div>}
   </div>;
 }
 

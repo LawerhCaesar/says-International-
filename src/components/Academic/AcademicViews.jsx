@@ -1,3 +1,4 @@
+import { usePeriodRegistrations } from '../../data/usePeriodRegistrations';
 import { findGradeEntry, gradeMarks, gradeRollStats } from '../../lib/gradeRoll';
 import { scoreSubjects, isPublished, registeredForSubject } from '../../lib/scoreScope';
 import { teacherAssignedClasses, studentInAssignedClass } from '../../lib/teacherClassAssignments';
@@ -39,6 +40,8 @@ export const SCHOOL_CLASSES = [
 export function LecturerGrades({ initialTarget, onOpenScoreSheet, assignedClasses: suppliedClasses }) {
   const store = usePortalData();
   const { results, publishResult, onboardedStudents, academicSettings, teacherDirectory, timetable, teachingAssignments } = store;
+  const caWeight = academicSettings?.classTestWeight ?? 50;
+  const examWeight = academicSettings?.examWeight ?? 50;
   const authUser = enrichTeacherSession(getAuthUser() || {});
   const lecturerName = getUserFullName(authUser) || authUser?.name || 'Staff';
 
@@ -58,7 +61,8 @@ export function LecturerGrades({ initialTarget, onOpenScoreSheet, assignedClasse
   const periodTouched=useRef({year:Boolean(initialTarget?.year),term:Boolean(initialTarget?.term)});
   const [selectedTerm, setSelectedTerm] = useState(() => initialTarget?.term || academicSettings?.academicTerm || 'Term 3');
   const [selectedYear, setSelectedYear] = useState(() => initialTarget?.year || academicSettings?.academicYear || '2025/2026');
-  const subjectOptions = scoreSubjects(store, authUser, { requireRegistration: true, classLevel: selectedClass, subClass: selectedSubClass, year: selectedYear, term: selectedTerm });
+  const registrations = usePeriodRegistrations(store, selectedYear, selectedTerm, periodTouched.current.year || periodTouched.current.term);
+  const subjectOptions = scoreSubjects({ ...store, examRegistrations: registrations.rows }, authUser, { requireRegistration: true, classLevel: selectedClass, subClass: selectedSubClass, year: selectedYear, term: selectedTerm });
   const selectedSubject = subjectOptions.includes(requestedSubject) ? requestedSubject : subjectOptions[0] || '';
   useEffect(()=>{
     if (academicSettings?.academicYear && !periodTouched.current.year) setSelectedYear(academicSettings.academicYear);
@@ -109,10 +113,10 @@ export function LecturerGrades({ initialTarget, onOpenScoreSheet, assignedClasse
     if (!assignedClasses.includes(selectedClass)) return [];
     return (onboardedStudents || []).filter(s=>studentInAssignedClass(s,selectedClass) &&
       (selectedSubClass==='All' || studentInAssignedClass(s,selectedSubClass)) &&
-      selectedSubject && registeredForSubject(store.examRegistrations || [], {
+      selectedSubject && registeredForSubject(registrations.rows, {
         classLevel: selectedClass, subClass: selectedSubClass, term: selectedTerm, year: selectedYear, subject: selectedSubject
       }, s));
-  }, [onboardedStudents, selectedClass, selectedSubClass, assignedKey, selectedSubject, selectedTerm, selectedYear, store.examRegistrations]);
+  }, [onboardedStudents, selectedClass, selectedSubClass, assignedKey, selectedSubject, selectedTerm, selectedYear, registrations.rows]);
 
   // Filter students by search term
   const filteredStudents = useMemo(() => {
@@ -148,7 +152,7 @@ export function LecturerGrades({ initialTarget, onOpenScoreSheet, assignedClasse
         classScore,
         examScore,
         totalScore,
-        grade: proficiencyGrade(totalScore), letterGrade: entry?.letterGrade,
+        grade: entry?.grade || proficiencyGrade(totalScore), letterGrade: entry?.letterGrade,
         remarks: totalScore != null ? proficiencyRemark(totalScore) : (hasClass ? 'Class score recorded' : MISSING_SCORE),
         status: entry?.status || (hasScore ? 'Class Score Recorded' : 'Not Entered'),
         declineNote: entry?.declineNote,
@@ -223,7 +227,7 @@ export function LecturerGrades({ initialTarget, onOpenScoreSheet, assignedClasse
             </span>
           </h1>
           <p className="page-header__subtitle">
-            View each class you teach and student continuous assessment (/50), examination score (/50), and overall total (/100).
+            View each class you teach and student continuous assessment (/{caWeight}), examination score (/{examWeight}), and overall total (/100).
           </p>
         </div>
 
@@ -468,11 +472,11 @@ export function LecturerGrades({ initialTarget, onOpenScoreSheet, assignedClasse
           </div>
         </div>
         <div style={{ background: '#fff', border: '1px solid #cbd5e1', borderRadius: 6, padding: '10px 12px', textAlign: 'center' }}>
-          <div style={{ fontSize: 10, fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Avg Class Score (/50)</div>
+          <div style={{ fontSize: 10, fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Avg Class Score (/{caWeight})</div>
           <div style={{ fontSize: 18, fontWeight: 900, color: '#0284c7', marginTop: 2 }}>{stats.avgClass}</div>
         </div>
         <div style={{ background: '#fff', border: '1px solid #cbd5e1', borderRadius: 6, padding: '10px 12px', textAlign: 'center' }}>
-          <div style={{ fontSize: 10, fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Avg Exam Score (/50)</div>
+          <div style={{ fontSize: 10, fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Avg Exam Score (/{examWeight})</div>
           <div style={{ fontSize: 18, fontWeight: 900, color: '#4f46e5', marginTop: 2 }}>{stats.avgExam}</div>
         </div>
         <div style={{ background: '#fff', border: '1px solid #cbd5e1', borderRadius: 6, padding: '10px 12px', textAlign: 'center' }}>
@@ -510,8 +514,8 @@ export function LecturerGrades({ initialTarget, onOpenScoreSheet, assignedClasse
                 <th style={{ padding: '8px 10px' }}>Student Full Name</th>
                 <th style={{ padding: '8px 10px' }}>Sub-Class</th>
                 <th style={{ padding: '8px 10px' }}>Subject</th>
-                <th style={{ padding: '8px 10px', textAlign: 'right', background: '#fef3c7', color: '#92400e' }}>Class Score (/50)</th>
-                <th style={{ padding: '8px 10px', textAlign: 'right', background: '#fed7aa', color: '#9a3412' }}>Exam Score (/50)</th>
+                <th style={{ padding: '8px 10px', textAlign: 'right', background: '#fef3c7', color: '#92400e' }}>Class Score (/{caWeight})</th>
+                <th style={{ padding: '8px 10px', textAlign: 'right', background: '#fed7aa', color: '#9a3412' }}>Exam Score (/{examWeight})</th>
                 <th style={{ padding: '8px 10px', textAlign: 'right', background: '#dbeafe', color: '#1e40af' }}>Total Score (/100)</th>
                 <th style={{ padding: '8px 10px', textAlign: 'center' }}>Grade</th>
                 <th style={{ padding: '8px 10px' }}>Remarks</th>
@@ -566,19 +570,19 @@ export function LecturerGrades({ initialTarget, onOpenScoreSheet, assignedClasse
                         {row.subject}
                       </td>
 
-                      {/* Class Score (/50) */}
+                      {/* Class Score (/{caWeight}) */}
                       <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 900, color: '#92400e', background: isHighlighted ? '#fef3c7' : '#fffbeb' }}>
                         {row.classScore != null ? (
-                          <span>{Number(row.classScore).toFixed(1)} / 50</span>
+                          <span>{Number(row.classScore).toFixed(1)} / {caWeight}</span>
                         ) : (
                           <span style={{ color: '#94a3b8', fontWeight: 600 }}>{MISSING_SCORE}</span>
                         )}
                       </td>
 
-                      {/* Exam Score (/50) */}
+                      {/* Exam Score (/{examWeight}) */}
                       <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 900, color: '#9a3412', background: isHighlighted ? '#fef3c7' : '#fff7ed' }}>
                         {row.examScore != null ? (
-                          <span>{Number(row.examScore).toFixed(1)} / 50</span>
+                          <span>{Number(row.examScore).toFixed(1)} / {examWeight}</span>
                         ) : (
                           <span style={{ color: '#94a3b8', fontWeight: 600 }}>{MISSING_SCORE}</span>
                         )}

@@ -1462,6 +1462,7 @@ export function PortalDataProvider({ children, enabled = false }) {
         throw error;
       });
       setData(current => ({ ...current, isRefreshingBackend: true, resourceStatus: { studentsRes: 'loading', appsRes: 'loading', staffRes: 'loading', feesRes: 'loading' } }));
+      const settingsRequest = api.getAcademicSettings();
       // 1. Fetch all backend endpoints in a single concurrent burst
       const [
         settingsRes,
@@ -1490,7 +1491,7 @@ export function PortalDataProvider({ children, enabled = false }) {
         subjectsRes,
         teachingAssignmentsRes
       ] = await Promise.allSettled([
-        api.getAcademicSettings(),
+        settingsRequest,
         api.getBusRoutes(),
         api.getTimetables(),
         api.getResults(),
@@ -1508,7 +1509,13 @@ export function PortalDataProvider({ children, enabled = false }) {
         allowed(privileged, () => api.getDefinedBills()),
         allowed(privileged, () => progressive('payment-vouchers', api.getPaymentVouchers())),
         allowed(staff, () => api.getSemesterRegistrations()),
-        allowed(staff, () => api.getExamRegistrations()),
+        allowed(staff, async () => {
+          if (role !== 'teacher') return api.getExamRegistrations();
+          const response = await settingsRequest;
+          const settings = response.settings || response.data || response;
+          return api.getExamRegistrations({ academic_year: settings.academicYear || settings.academic_year,
+            term: settings.academicTerm || settings.academic_term });
+        }),
         allowed(staff, () => api.getScoreSheetEntries()),
         allowed(privileged, () => progressive('providers', api.getServiceProviders())),
         api.getCatalog('classes'),
@@ -3452,7 +3459,7 @@ export function PortalDataProvider({ children, enabled = false }) {
         const user = getAuthUser() || {};
         if (entry.requireRegistration || portalForRole(user.role) === 'teacher') {
           const [registrations, sheets] = await Promise.all([
-            api.getExamRegistrations(),
+            api.getExamRegistrations({ academic_year: entry.year, term: entry.term }),
             api.getScoreSheetEntries({ academic_year: entry.year, term: entry.term, subject: entry.subject }),
           ]);
           const current = { ...dataRef.current, examRegistrations: extractExamRegistrations(registrations) };
@@ -3470,20 +3477,18 @@ export function PortalDataProvider({ children, enabled = false }) {
         if (entry.submitKind === 'class' && existing?.status === 'Declined') {
           throw new Error('Correct the declined marks and submit the exam for approval.');
         }
-        if (entry.submitKind === 'class' && existing?.hasExamScore) {
-          if (existing.rawExamScore == null) throw new Error('Reopen the saved sheet to load its raw exam score before editing class marks.');
-          entry = { ...entry, examScore: existing.rawExamScore, rawExamScore: existing.rawExamScore, hasExamScore: true };
-        }
-        const payload = { ...existing, ...entry, rawExamScore: entry.examScore, entryKey: existing?.entryKey || entryKey, status: entry.hasExamScore ? 'Pending Approval' : 'Class Score Recorded' };
-        const raw = existing?.backendId
-          ? await api.updateScoreSheet(existing.backendId, payload)
-          : await api.saveScoreSheet(payload);
+        const exam = entry.submitKind === 'exam';
+        const payload = { ...entry, entryKey: existing?.entryKey || entryKey,
+          rawExamScore: exam ? entry.examScore : null, examScore: exam ? entry.examScore : null,
+          hasExamScore: exam, status: exam ? 'Pending Approval' : 'Class Score Recorded' };
+        const raw = await api.saveScoreSheet(payload);
         const response = raw.data ?? raw;
         const record = response.entry || response.sheet || response.score_sheet || response;
         const saved = mapScoreSheetEntry(record);
         if (!saved.id || !saved.studentId) throw new Error('The server did not return the saved score sheet. Refresh before retrying.');
         if (![entry.studentId, rosterStudent?.id, rosterStudent?.studentId].filter(Boolean).some(id => String(saved.studentId) === String(id))) throw new Error('The server returned a different student record. Refresh before retrying.');
-        if (!matchesScoreEntry(saved, learner, entry) || (entry.submitKind === 'exam' && !canApproveScore(saved))) {
+        if (!matchesScoreEntry(saved, learner, entry) ||
+            (exam ? !canApproveScore(saved) : saved.status !== 'Class Score Recorded')) {
           throw new Error('The server did not confirm this score for the selected subject and period. Refresh before retrying.');
         }
         const persisted = { ...saved, assessmentRecord: true, studentId: entry.studentId, backendId: saved.id, entryKey: saved.entryKey || payload.entryKey };

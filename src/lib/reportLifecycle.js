@@ -22,20 +22,36 @@ export function reportIdentity(report, scope) {
   };
 }
 
-export function reportActions(status, reviewer) {
-  return Object.keys(transitions[status] || {}).filter(action => reviewer ? action !== 'submit' : action === 'submit');
+export function reportAccess(user) {
+  const role = String(user?.canonical_role || user?.canonicalRole || user?.role || '')
+    .trim().toLowerCase().replace(/[\s/-]+/g, '_');
+  const issuer = ['admin', 'sims_admin'].includes(role);
+  return {
+    issuer,
+    reviewer: issuer || role === 'headmaster_pre_auditor',
+    teacher: ['teacher', 'class_teacher'].includes(role),
+  };
+}
+
+export function reportActions(status, access) {
+  return Object.keys(transitions[status] || {}).filter(action => {
+    if (action === 'issue') return access.issuer;
+    return action === 'submit' ? access.teacher : access.reviewer;
+  });
 }
 
 function completeRow(row) {
   return typeof row?.subject === 'string' && row.subject.trim() &&
-    [row.class_score, row.exam_score].every(mark => Number.isFinite(mark) && mark >= 0 && mark <= 50) &&
-    Number.isFinite(row.total) && Math.abs(row.total - row.class_score - row.exam_score) < 0.001;
+    [row.class_score, row.exam_score].every(mark => Number.isFinite(mark) && mark >= 0 && mark <= 100) &&
+    Number.isFinite(row.total) && row.total <= 100 && Math.abs(row.total - row.class_score - row.exam_score) < 0.001;
 }
 
-export async function reportDecision(request, identity, previous, action, reviewer, reason = '') {
+export async function reportDecision(request, identity, previous, action, access, reason = '') {
+  if (!access.teacher && !access.reviewer) throw new Error('Report access is unavailable for this role.');
+  if (/^cr[eè]che/i.test(identity.class_level)) throw new Error('Use the qualitative Creche report.');
   if (!identity.student_id || !identity.academic_year || !identity.term || !identity.class_level)
     throw new Error('Select a learner, class and academic period.');
-  if (action && !reportActions(previous?.status, reviewer).includes(action))
+  if (action && !reportActions(previous?.status, access).includes(action))
     throw new Error('This action is unavailable. Reload the report.');
   if (action === 'return' && !reason.trim()) throw new Error('Enter a reason for returning the report.');
   const response = action

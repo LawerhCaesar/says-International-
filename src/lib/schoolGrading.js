@@ -42,11 +42,11 @@ export function proficiencyGrade(score) {
 }
 
 // Letter equivalents must come from the school's approved scale or saved report.
-export function displayGrade(grade, score, savedLetter) {
+export function displayGrade(grade, score, savedLetter, preview = false) {
   const numeric = /^[1-9]$/.test(String(grade)) ? String(grade) : proficiencyGrade(score);
   const explicitLetter = /^[a-z][+-]?$/i.test(String(grade)) ? String(grade) : '';
   const band = activeBands.find(item => String(item.grade) === numeric);
-  const letter = savedLetter || explicitLetter || band?.letter || band?.letter_grade;
+  const letter = savedLetter || explicitLetter || (preview && (band?.letter || band?.letter_grade));
   if (numeric === 'N/A') return letter || numeric;
   return letter ? numeric + ' / ' + letter : numeric;
 }

@@ -51,10 +51,6 @@ const NAV = [
 
 const FALLBACK_STUDENTS = [];
 
-const SUBJECTS = [];
-
-const SUBJECT_COLORS = [TEACHER_ACCENT, '#3a72c8', '#c89a3a', '#c8703a', '#7c3ac8'];
-
 function asList(res, keys) {
   if (Array.isArray(res)) return res;
   if (!res || typeof res !== 'object') return [];
@@ -305,14 +301,6 @@ export default function TeacherPortal() {
   const scoreTrend = averageClassScore == null
     ? 'No recorded scores'
     : (averageScoreDelta == null ? 'From recorded results' : `${Number(averageScoreDelta) >= 0 ? '+' : ''}${averageScoreDelta}% vs last`);
-  const subjectRows = classDashboard?.subjects?.length
-    ? classDashboard.subjects.filter(row => assignedSubjects.includes(row.subject)).map((row, index) => ({
-      subject: row.subject,
-      pct: row.pct,
-      color: SUBJECT_COLORS[index % SUBJECT_COLORS.length],
-    }))
-    : SUBJECTS;
-
   const displayStudents=teacherDashboardRows({students:onboardedStudents,dashboardStudents:classDashboard?.students || [],classes:assignedClasses,results:recordedResults,attendance:dashboardAttendance,scope:{year:dashboardYear,term:dashboardTerm},settings:store?.academicSettings || {}}).map(student=>({...student,color:TEACHER_GREEN}));
   const usingLiveRoster = displayStudents.length>0;
 
@@ -527,19 +515,6 @@ export default function TeacherPortal() {
                 </div>
 
               </div>
-              {/* Subject bars */}
-              <div className="panel" style={{ marginTop: 18 }}>
-                <div className="panel__header"><h2 className="panel__title">Class Subject Performance</h2></div>
-                <div className="panel__body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                  {subjectRows.length === 0 && <p>No recorded subject performance.</p>}
-                  {subjectRows.map((row) => (
-                    <div className="progress-bar-wrap" key={row.subject}>
-                      <div className="progress-bar-label"><span>{row.subject}</span><span style={{ color: row.color, fontWeight: 700 }}>{row.pct}%</span></div>
-                      <div className="progress-bar"><div className="progress-bar__fill" style={{ width: `${row.pct}%`, background: row.color }}/></div>
-                    </div>
-                  ))}
-                </div>
-              </div>
             </>
           )}
 
@@ -548,7 +523,7 @@ export default function TeacherPortal() {
               <div className="page-header">
                 <h1 className="page-header__title">SIMS Score Sheet [Entry] 📝</h1>
                 <p className="page-header__subtitle">
-                  Enter student progressive evaluation scores for the arrival test, both end-of-month tests, the mid-term test and the end-of-term exam. Converts continuous assessment and exams to 50% weighting each.
+                  Enter student progressive evaluation scores for the arrival test, both end-of-month tests, the mid-term test and the end-of-term exam. Uses the saved school assessment and exam weights.
                 </p>
               </div>
               <ScoreSheetEntryForm

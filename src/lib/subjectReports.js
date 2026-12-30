@@ -150,6 +150,7 @@ function approvedRows(records, students, scope, selected) {
           'teacher_name',
           'category',
           'grade',
+          'letter_grade',
           'remarks',
         ]) {
           if (prior[field] != null) row[field] ??= prior[field];

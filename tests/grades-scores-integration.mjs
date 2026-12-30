@@ -14,6 +14,10 @@ try {
   if(path==='/exams/registrations')data=students.flatMap((s,i)=>(i ? ['Term 1'] : ['Term 1','Term 2']).map(term=>({
     student_id:s.id,class_level:'KG 2',sub_class:'KG 2A',term,academic_year:'2026/2027',subjects:['Mathematics']
   })));
+  if(path==='/exams/registrations' && new URL(route.request().url()).searchParams.has('term')) {
+    const params=new URL(route.request().url()).searchParams;
+    data=data.filter(row=>row.term===params.get('term') && row.academic_year===params.get('academic_year'));
+  }
   if(path==='/students')data=students;
   if(path==='/academic/settings')data={academicYear:'2026/2027',academicTerm:'Term 1',classTestWeight:50,examWeight:50};
   if(path==='/academic/catalog/subjects')data=[{name:'Mathematics'},{name:'History',is_active:false},{name:'French'}];
@@ -46,11 +50,13 @@ try {
  const submit=page.getByRole('button',{name:'Submit exam for approval'});
  assert.ok(await submit.isDisabled());
  await page.locator('main select').filter({has:page.locator('option:text-is("Term 2")')}).selectOption('Term 2');
+ await page.getByRole('button',{name:'Submit exam for approval',disabled:false}).waitFor();
  assert.ok(await submit.isEnabled());
  await page.locator('.sidebar-item').filter({hasText:'Grades'}).click();
  await page.locator('main select').filter({has:page.locator('option:text-is("Term 2")')}).selectOption('Term 2');
  await row.getByRole('button',{name:/Enter Score/}).click();
  assert.equal(await page.locator('main select').filter({has:page.locator('option:text-is("Term 2")')}).inputValue(),'Term 2');
+ await page.getByRole('button',{name:'Submit exam for approval',disabled:false}).waitFor();
  assert.ok(await submit.isEnabled());
  for (const mark of await marks.all()) await mark.fill('65');
  latePublication=true;

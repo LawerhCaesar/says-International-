@@ -6,7 +6,7 @@ const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors
 const sid='22222222-2222-4222-8222-222222222222';
 let sheets=[],calls=[],failScore=0,failAdjust=0,failSettings=0;
 let fees=[{id:'fee-a',student_id:sid,student_name:'Learner',billed_amount:100,paid_amount:80,balance:20},{id:'fee-b',student_id:sid,student_name:'Learner',billed_amount:100,paid_amount:0,balance:100}];
-const settings={academicYear:'2026/2027',academicTerm:'Term 1',classTestWeight:50,examWeight:50,gradingSystem:'BECE 9-Point Scale (GES Standard)',gradingBands:[{min:0,max:100,grade:'School approved'}],resumptionDate:'2026-09-01',vacationDate:'2026-12-01'};
+const settings={version:1,academicYear:'2026/2027',academicTerm:'Term 1',classTestWeight:50,examWeight:50,gradingSystem:'BECE 9-Point Scale (GES Standard)',gradingBands:Array.from({length:9},(_,i)=>({min:80-i*10,max:i===0?100:89-i*10,grade:String(i+1),remarks:'Test band',letter:''})),resumptionDate:'2026-09-01',vacationDate:'2026-12-01'};
 await page.route('**/api/**',async route=>{
  const req=route.request(),path=new URL(req.url()).pathname.replace('/api/v1',''),method=req.method(),body=req.postDataJSON();calls.push({path,method,body,key:req.headers()['idempotency-key']});
  let result=[],status=200;
@@ -16,8 +16,8 @@ await page.route('**/api/**',async route=>{
  if(path==='/sims/score-sheets')result={scores:sheets};
  if(path==='/sims/score-sheets/entry'){
   if(failScore){status=failScore;result={detail:'Score rejected'};}
-  else{const score=body.scores[0],exam=score.exam_score;
-   const saved={...score,id:'score-uuid',academic_year:body.academic_year,term:body.term,subject:body.subject,class_level:body.class_level,raw_class_score:score.class_score,raw_exam_score:exam,class_score:score.class_score*.5,exam_score:exam==null?null:exam*.5,total_score:exam==null?null:score.class_score*.5+exam*.5,has_exam_score:exam!==null,grade:exam==null?'':'School approved',status:exam==null?'Class Score Recorded':'Pending Approval',class_breakdown:{arrival_test:score.arrival_test,class_test_1:score.class_test_1,class_test_2:score.class_test_2,class_test_3:score.class_test_3}};
+  else{const score=body.scores[0],exam=body.submit_kind==='class' ? sheets[0]?.raw_exam_score ?? null : score.exam_score;
+   const saved={...score,id:'score-uuid',academic_year:body.academic_year,term:body.term,subject:body.subject,class_level:body.class_level,raw_class_score:score.class_score,raw_exam_score:exam,class_score:score.class_score*.5,exam_score:exam==null?null:exam*.5,total_score:exam==null?null:score.class_score*.5+exam*.5,has_exam_score:exam!==null,grade:exam==null?'':'School approved',status:body.submit_kind==='class'?'Class Score Recorded':'Pending Approval',class_breakdown:{arrival_test:score.arrival_test,class_test_1:score.class_test_1,class_test_2:score.class_test_2,class_test_3:score.class_test_3}};
    sheets=[saved];result={scores:[saved]};
   }
  }
@@ -36,7 +36,7 @@ try{
  saved=await page.evaluate(e=>window.testStore.saveScoreSheetEntry(e),{...entry,examScore:60,submitKind:'exam',hasExamScore:true});
  assert.equal(saved.score,70);assert.equal(saved.rawClassScore,80);assert.equal(saved.rawExamScore,60);
  saved=await page.evaluate(e=>window.testStore.saveScoreSheetEntry(e),entry);
- assert.equal(saved.rawExamScore,60,'class edit preserves exam');assert.equal(saved.score,70);
+ assert.equal(saved.status,'Class Score Recorded');assert.equal(saved.rawExamScore,60,'class edit preserves exam');assert.equal(saved.score,70);
  assert.equal(calls.filter(c=>c.path==='/sims/score-sheets/entry').every(c=>c.body.scores[0].class_score===80),true);
  for(const code of [401,403,409,422,500]){failScore=code;assert.match(await page.evaluate(e=>window.testStore.saveScoreSheetEntry(e).catch(e=>e.message),{...entry,test1:70}),/Score rejected/);assert.equal(await page.evaluate(()=>window.testStore.results.find(r=>r.id==='score-uuid').score),70);}failScore=0;
  await page.reload();await page.waitForFunction(()=>window.testStore?.results.some(r=>r.id==='score-uuid')&&!window.testStore.isRefreshingBackend);

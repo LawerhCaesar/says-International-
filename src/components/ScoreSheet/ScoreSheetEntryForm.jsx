@@ -1,3 +1,4 @@
+import { usePeriodRegistrations } from '../../data/usePeriodRegistrations';
 import { studentInAssignedClass } from '../../lib/teacherClassAssignments';
 import { examClasses } from '../../lib/examClasses';
 import { findScoreEntry, isPublished, scoreSubjects, periodPlacement } from '../../lib/scoreScope';
@@ -141,9 +142,10 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
   const [teacherNote, setTeacherNote] = useState('');
   const [savedAt, setSavedAt] = useState('');
 
+  const registrations = usePeriodRegistrations(store, year, term, periodTouched.current.year || periodTouched.current.term);
   const periodStudents = useMemo(() => students.map(student => {
     try {
-      const { level, section } = periodPlacement(student, store.examRegistrations || [], { year, term });
+      const { level, section } = periodPlacement(student, registrations.rows, { year, term });
       if (!level) return student;
       const sameLevel = splitEmbeddedClass(student.level || student.classLevel).level === level;
       const placement = section || (sameLevel ? student.classSection || student.subClass || splitEmbeddedClass(student.level).section : '');
@@ -151,7 +153,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
     } catch (error) {
       return { ...student, placementError: error.message };
     }
-  }), [students, store.examRegistrations, year, term]);
+  }), [students, registrations.rows, year, term]);
   const { levels, sections } = examClasses(assignedClasses, periodStudents, classLevels);
   const availableSubClasses = [...new Set([...sections(cls), ...customSubClasses])];
   if ((!assignedClasses || assignedClasses.some(label => canonicalSchoolClass(label) === cls)) &&
@@ -220,7 +222,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
   const studentKey = selectedStudent.id || selectedStudent.studentId;
   const studentSelectKey = selectedStudent.studentId || selectedStudent.id;
 
-  const subjects = scoreSubjects(store, getAuthUser() || {}, { requireRegistration, classLevel: cls, subClass, term, year }, selectedStudent);
+  const subjects = scoreSubjects({ ...store, examRegistrations: registrations.rows }, getAuthUser() || {}, { requireRegistration, classLevel: cls, subClass, term, year }, selectedStudent);
   const subject = requestedSubject ? subjects.find(name => name.toLowerCase() === requestedSubject.toLowerCase()) || '' : subjects[0] || '';
   const savedEntry = findScoreEntry(results || [], selectedStudent, { subject, term, year });
   const scopeKey = JSON.stringify([studentKey, subject, term, year]);
@@ -275,7 +277,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
   const test50 = Number((totalTest / CLASS_TEST_TOTAL_MAX * classWeight).toFixed(2));
   const exams50 = Number((Number(examsScore || 0) / 100 * examWeight).toFixed(2));
   const totalScore = Number((test50 + exams50).toFixed(2));
-  const previewBand = { grade: displayGrade(proficiencyGrade(totalScore), totalScore), remarks: proficiencyRemark(totalScore) };
+  const previewBand = { grade: displayGrade(proficiencyGrade(totalScore), totalScore, null, true), remarks: proficiencyRemark(totalScore) };
   const completeMarks = [arrivalTest, test1, test2, test3, examsScore].every(value => value !== '' && value !== null && value !== undefined && Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 100);
   const grade = completeMarks ? previewBand?.grade || '' : '';
   const remarks = completeMarks ? previewBand?.remarks || '' : 'Enter all class and exam marks to calculate the grade.';
@@ -333,7 +335,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
       if (appliedDraft.current === draftKey) drafts.delete(draftKey);
       dirty.current = false;
       setSavedAt(new Date().toLocaleString());
-      setSaveNotice(kind === 'exam' ? 'Exam score saved to the database for approval.' : 'Class scores saved to the database.');
+      setSaveNotice(kind === 'exam' ? 'Exam score saved to the database for approval.' : savedEntry?.hasExamScore ? 'Class scores saved. Resubmit the exam for approval.' : 'Class scores saved to the database.');
     } catch (error) {
       if (/published score/i.test(error.message)) {
         setPublishedConflicts(keys => new Set(keys).add(scopeKey));
@@ -494,7 +496,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
             </div>
           </div>
 
-          {studentKey && !subject && (
+          {studentKey && !subject && !registrations.loading && !registrations.error && (
             <p role="status" style={{background:'#fff7df',color:'#78420c',padding:12,marginBottom:12}}>
               <strong>Draft only.</strong> You can enter marks now. {subjects.length
                 ? 'Select a registered subject'
@@ -561,6 +563,8 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
             </div>
           </div>
 
+          {registrations.loading && <p role="status">Checking registrations…</p>}
+          {registrations.error && <p role="alert">{registrations.error}</p>}
           {selectedStudent.placementError && <p role="alert">{selectedStudent.placementError}</p>}
           {completeMarks && subject && <details style={{padding:12,background:'#f0fdf4'}}>
             <summary style={{cursor:'pointer',fontWeight:700}}>Preview assessment before submission</summary>
@@ -570,7 +574,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
             {teacherNote && <p>{teacherNote}</p>}
           </details>}
           {completeMarks && <p>School grading preview: Grade {grade} · {remarks} (unsaved; official grade comes from the backend).</p>}
-          {studentKey && !subjects.length && onRegister && (
+          {studentKey && !subjects.length && !registrations.loading && !registrations.error && onRegister && (
             <button type="button" onClick={() => onRegister({ classLevel: cls, subClass, year, term, studentId: studentKey })}
               style={{ padding: '8px 12px', border: 0, borderRadius: 6, background: '#075985', color: 'white', cursor: 'pointer' }}>
               Open Exam Registration for {subClass || cls}

@@ -89,7 +89,7 @@ test('SMS balance errors remain errors',async()=>{
 });
 test('score payload retains student identity and write kind',async()=>{
   let sent;globalThis.fetch=async(url,options)=>{sent=JSON.parse(options.body);return json({id:'score'});};
-  await api.saveScoreSheet({studentId:'s2',subject:'Math',term:'Term 1',year:'2026/2027',submitKind:'class',entryKey:'key',classScore:40});
+  await api.saveScoreSheet({studentId:'s2',subject:'Math',term:'Term 1',year:'2026/2027',submitKind:'class',entryKey:'key',arrivalTest:40,test1:40,test2:40,test3:40});
   assert.equal(sent.scores[0].student_id,'s2');assert.equal(sent.submit_kind,'class');assert.equal(sent.entry_key,'key');assert.equal(sent.scores[0].exam_score,null);
 });
 
@@ -109,17 +109,23 @@ test('login uses the original persistent auth storage',async()=>{
   assert.equal(JSON.parse(localStorage.getItem('auth_user')).id,'admin-id');
   assert.equal(sessionStorage.getItem('auth_token'),null);
 });
-test('assessment routes use raw POST, canonical PATCH and nested list records',async()=>{
+test('assessment writes require raw POST with a kind, key and all tests',async()=>{
  let calls=[];
  globalThis.fetch=async(url,options)=>{calls.push({url,options});return json(url.includes('?')?{scores:[{id:'score',student_id:'student',raw_class_score:80,raw_exam_score:60,has_exam_score:true}]}:{scores:[{id:'score'}]});};
- await api.saveScoreSheet({studentId:'student',arrivalTest:80,test1:80,test2:80,test3:80,classScore:40,examScore:60,hasExamScore:true});
- let body=JSON.parse(calls[0].options.body);assert.equal(body.score_format,'raw');assert.equal(body.scores[0].class_score,80);
- await api.updateScoreSheet('score',{studentId:'student',classScore:80,examScore:60});
- assert.ok(calls[1].url.endsWith('/sims/score-sheets/score'));assert.equal(calls[1].options.method,'PATCH');
- await api.updateScoreSheet('score',{studentId:'student',arrivalTest:80,test1:80,test2:80,test3:80,examScore:60});
- assert.ok(calls[2].url.endsWith('/sims/score-sheets/entry'));assert.equal(calls[2].options.method,'POST');
- const rows=await api.getScoreSheetEntries({term:'Term 1'});assert.equal(rows[0].id,'score');assert.ok(calls[3].url.includes('/sims/score-sheets?'));
- await api.publishScoreSheet('score');assert.ok(calls[4].url.endsWith('/sims/test-results/score/publish'));
+ const entry={studentId:'student',arrivalTest:80,test1:80,test2:80,test3:80,examScore:60,teacherNote:'Practice',entryKey:'stable',submitKind:'exam'};
+ for (const patch of [{submitKind:undefined},{entryKey:''},{test1:null},{examScore:null}])
+   await assert.rejects(api.saveScoreSheet({...entry,...patch}));
+ assert.equal(calls.length,0);
+ await api.saveScoreSheet(entry);
+ assert.ok(calls[0].url.endsWith('/sims/score-sheets/entry'));
+ const body=JSON.parse(calls[0].options.body);
+ assert.equal(body.score_format,'raw');
+ assert.equal(body.submit_kind,'exam');
+ assert.equal(body.scores[0].class_score,80);
+ assert.equal(body.scores[0].teacher_note,'Practice');
+ assert.equal(body.class_test_max,undefined);
+ const rows=await api.getScoreSheetEntries({term:'Term 1'});assert.equal(rows[0].id,'score');
+ await api.publishScoreSheet('score');assert.ok(calls[2].url.endsWith('/sims/test-results/score/publish'));
 });
 test('corrections require invoice identity and cancellation uses a separate endpoint',async()=>{
  let calls=[];globalThis.fetch=async(url,options)=>{calls.push({url,options});return json({fee:{id:'invoice',balance:-20}});};

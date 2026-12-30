@@ -15,6 +15,10 @@ let report={id:'r1',student_id:studentId,academic_year:'2026/2027',term:'Term 1'
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
 await page.route('**/api/**', async route=>{
  const req=route.request(),url=new URL(req.url()),path=url.pathname.replace('/api/v1','');let status=200,data=[];
+ if(path==='/academic/terminal-reports/r1/artifact') {
+   assert.equal(report.status,'issued');
+   return route.fulfill({contentType:'application/pdf',body:'%PDF-1.4 synthetic fixture'});
+ }
  if(path==='/academic/terminal-reports/preview')data=report;
  if(path.startsWith('/academic/terminal-reports/r1/')) {
    const action=path.split('/').pop();
@@ -24,7 +28,11 @@ await page.route('**/api/**', async route=>{
    data=report;
  }
  if(path==='/academic/catalog/subjects')data=['Numeracy'];
- if(path==='/exams/registrations')data=[studentId,secondId].map(student_id=>({student_id,class_level:'Nursery 1',term:'Term 1',academic_year:'2026/2027',subjects:['Numeracy']}));
+ if(path==='/exams/registrations' && req.headers().authorization==='Bearer eyJ-test-token' && url.search) {
+   assert.equal(url.searchParams.get('academic_year'),'2026/2027');
+   assert.equal(url.searchParams.get('term'),'Term 1');
+ }
+ if(path==='/exams/registrations')data=[studentId,secondId].map(student_id=>({student_id,class_level:'Nursery 1',sub_class_level:'Nursery 1A',term:'Term 1',academic_year:'2026/2027',subjects:['Numeracy']}));
  if(path==='/students') data=[student,{...student,id:secondId,student_id_code:'TEST-002',full_name:'Test Learner Two'}];
  if(path==='/academic/settings') data={academicYear:'2026/2027',academicTerm:'Term 1',classTestWeight:50,examWeight:50};
  if(path==='/academic/assessment-reports') {lastScope=Object.fromEntries(url.searchParams);data=deny?{detail:'Not assigned to this class'}:{reports:[]};status=deny?403:200;}
@@ -54,7 +62,7 @@ try {
  await page.goto(harness+'scores');
  await page.evaluate(()=>window.mountStore('teacher',true,'teacher-test'));
  await page.waitForFunction(()=>window.testStore?.onboardedStudents.length===2);
- const entry={studentId,studentName:'Test Learner',classLevel:'Nursery 1',subClass:'Nursery 1A',year:'2026/2027',term:'Term 1',subject:'Numeracy',classScore:80,examScore:84,submitKind:'exam',hasExamScore:true};
+ const entry={studentId,studentName:'Test Learner',classLevel:'Nursery 1',subClass:'Nursery 1A',year:'2026/2027',term:'Term 1',subject:'Numeracy',arrivalTest:80,test1:80,test2:80,test3:80,classScore:80,examScore:84,submitKind:'exam',hasExamScore:true};
  await page.getByLabel('Class',{exact:true}).selectOption({label:'Nursery 1'});
  await page.getByLabel('Sub class level').selectOption({label:'Nursery 1A'});
  for (const label of ['Arrival test','Class test 1','Class test 2','Class test 3']) await page.getByLabel(label,{exact:true}).fill('80');
@@ -125,6 +133,9 @@ try {
  await click('Issue final report');
  await page.getByText(/Issue reference.*release-1/).waitFor();
  assert.equal(report.status,'issued');
+ const download=page.waitForEvent('download');
+ await click('Download issued PDF');
+ assert.equal((await download).suggestedFilename(),'terminal-report-r1.pdf');
  assert.deepEqual(errors,[]);
  console.log('PASS: teacher submits → admin approves → fresh teacher preview displays saved Nursery 1A report; school details/logo and print verified; pending and forbidden results excluded.');
 } finally {clearTimeout(watchdog);await browser.close();}

@@ -37,10 +37,10 @@ try {
  failPayment=true;
  assert.match(await page.evaluate(()=>window.testStore.recordFeePayment({id:'fee-b',paidAmount:20}).catch(e=>e.message)),/Payment failed/);
  assert.equal(await page.evaluate(()=>window.testStore.studentFees.find(f=>f.id==='fee-b').paidAmount),10);
- await page.evaluate(()=>window.testStore.saveScoreSheetEntry({studentId:'s-b',studentName:'Same Name',subject:'Math',term:'Term 1',year:'2026/2027',classLevel:'Basic 1',submitKind:'class',classScore:40,hasClassScore:true}));
+ await page.evaluate(()=>window.testStore.saveScoreSheetEntry({studentId:'s-b',studentName:'Same Name',subject:'Math',term:'Term 1',year:'2026/2027',classLevel:'Basic 1',submitKind:'class',arrivalTest:40,test1:40,test2:40,test3:40,hasClassScore:true}));
  await page.waitForFunction(()=>window.testStore.results.some(r=>r.backendId==='33333333-3333-4333-8333-333333333333'));
  failScore=true;
- assert.match(await page.evaluate(()=>window.testStore.saveScoreSheetEntry({studentId:'s-a',subject:'Math',term:'Term 1',year:'2026/2027',classScore:30}).catch(e=>e.message)),/Score failed/);
+ assert.match(await page.evaluate(()=>window.testStore.saveScoreSheetEntry({studentId:'s-a',subject:'Math',term:'Term 1',year:'2026/2027',submitKind:'class',arrivalTest:30,test1:30,test2:30,test3:30}).catch(e=>e.message)),/Score failed/);
  assert.equal(await page.evaluate(()=>window.testStore.results.some(r=>r.studentId==='s-a')),false);
  failAll=true;
  await page.evaluate(()=>window.testStore.refreshBackendData());
