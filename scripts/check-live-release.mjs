@@ -1,6 +1,6 @@
 // Read-only deployment check. No credentials or school-record requests.
-const site = 'https://remaljcarewellinspirational.vercel.app';
-const api = 'https://rcis-backend.onrender.com/api/v1';
+const site = 'https://www.remaljcarewell.com';
+const api = site + '/api/v1';
 let failures = 0;
 const check = (label, passed) => { console.log(`${passed ? 'PASS' : 'BLOCKED'}: ${label}`); if (!passed) failures++; };
 async function read(url) {
@@ -15,7 +15,7 @@ try {
   console.log(`Deployed assets: ${paths.join(', ')}`);
   const bundle = (await Promise.all(paths.map(path => read(new URL(path, site))))).join('\n');
   check('server PIN verification present in deployed bundle', bundle.includes('/auth/verify-admin-pin'));
-  check('verified-session check present in deployed bundle', bundle.includes('/auth/me') && bundle.includes('Checking your database session'));
+  check('verified-session check present in deployed bundle', bundle.includes('/auth/me') && bundle.includes('says_session_revision') && !bundle.includes('onrender.com'));
   check('original-key retry recovery present in deployed bundle', bundle.includes('Retry original request with same key'));
   const schema = JSON.parse(await read(`${api}/openapi.json`));
   for (const path of ['/auth/me', '/auth/verify-admin-pin', '/auth/admin-pin', '/timetables/workspace', '/timetables/workspace/publish', '/timetables/published']) {

@@ -1,6 +1,36 @@
 {
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "remaljcarewell.com"
+        }
+      ],
+      "destination": "https://www.remaljcarewell.com/:path*",
+      "permanent": true
+    },
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "remaljcarewellinspirational.vercel.app"
+        }
+      ],
+      "destination": "https://www.remaljcarewell.com/:path*",
+      "permanent": true
+    }
+  ],
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://rcis-backend.onrender.com/api/:path*" },
-    { "source": "/((?!api/|robots\\.txt$|sitemap\\.xml$).*)", "destination": "/index.html" }
+    {
+      "source": "/api/:path*",
+      "destination": "https://rcis-backend.onrender.com/api/:path*"
+    },
+    {
+      "source": "/((?!api/|robots\\.txt$|sitemap\\.xml$).*)",
+      "destination": "/index.html"
+    }
   ]
 }

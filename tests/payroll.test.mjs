@@ -79,7 +79,7 @@ test('period, completeness, duplicate staff, monetary reconciliation and payment
 });
 test('retry uses same key, ignores generic success, rejects stale draft and mismatched personal slip', async (t) => {
   const user = { role: 'accountant', id: 'u1' };
-  globalThis.localStorage = { getItem: (key) => (key === 'auth_user' ? JSON.stringify(user) : null) };
+  globalThis.localStorage = { getItem: (key) => key === 'auth_token' ? 'test' : (key === 'auth_user' ? JSON.stringify(user) : null) };
   const keys = [];
   globalThis.fetch = async (url, options) => {
     keys.push(options.headers['Idempotency-Key']);
@@ -114,7 +114,7 @@ test('105 submitted lines survive a 104-person roster; no approval or empty retu
     run:{...run,status:'submitted',lines}};
   assert.equal(validateWorkspace(changed,period).run.lines.length,105);
   assert.throws(()=>validateWorkspace({...changed,run:{...changed.run,lines:[{...line,net:1}]}},period));
-  globalThis.localStorage={getItem:key=>key==='auth_user'?JSON.stringify({role:'head_admin',id:'reviewer'}):null};
+  globalThis.localStorage={getItem:key=>key==='auth_token'?'test':key==='auth_user'?JSON.stringify({role:'head_admin',id:'reviewer'}):null};
   let calls=0;
   globalThis.fetch=async(url,options)=>{
     calls++;

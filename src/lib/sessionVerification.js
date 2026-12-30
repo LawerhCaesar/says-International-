@@ -6,5 +6,14 @@ export function isSessionVerificationError(error) {
     || /complete (?:server-side |session )?(?:pin |session )?verification|(?:pin|second.factor|session) verification (?:is )?required/i.test(String(error.message || payload.detail || ''));
 }
 export function sessionRoleAllowed(portal, role) {
-  return portal === 'admin' ? ['head_admin', 'sub_admin'].includes(role) : portal === 'accountant' && ['accountant', 'head_admin'].includes(role);
+  if (portal === 'admin') return ['head_admin', 'sub_admin'].includes(role);
+  if (portal === 'accountant') return ['accountant', 'head_admin'].includes(role);
+  if (portal === 'teacher') return ['teacher', 'subject_teacher', 'class_teacher', 'preschool_teacher', 'preschool_head'].includes(role);
+  return ['student', 'parent'].includes(portal) && portal === role;
+}
+
+export function portalLink(role) {
+  const portal = ['teacher', 'parent', 'student', 'accountant'].find(key =>
+    role !== 'head_admin' && sessionRoleAllowed(key, role)) || 'admin';
+  return 'https://www.remaljcarewell.com/#/' + portal;
 }

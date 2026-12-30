@@ -1,6 +1,6 @@
 import SchoolLoading from './components/School/SchoolLoading';
 import { sessionRoleAllowed } from './lib/sessionVerification.js';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Topbar from './components/Topbar/Topbar';
 import SchoolHome from './components/School/SchoolHome';
@@ -12,8 +12,7 @@ import StudentPortal from './portals/StudentPortal';
 import AdminPortal from './portals/AdminPortal';
 import AccountantPortal from './portals/AccountantPortal';
 import { PortalDataProvider } from './data/PortalStore';
-import { api, getAuthToken, getAuthUser, setAuthToken, setAuthUser } from './services/api';
-import { portalForRole } from './lib/recordRules';
+import { api, getAuthToken, getAuthUser, setAuthUser, clearPrivateCache, SESSION_REVISION, SIGN_IN_AGAIN } from './services/api';
 import './App.css';
 
 const REQUIRES_AUTH = ['admin', 'accountant', 'parent', 'teacher', 'student'];
@@ -33,134 +32,133 @@ function openPortalOnDashboard(portalKey) {
   } catch (e) {}
 }
 
-function DirectAccessNotice() {
-  return (
-    <div style={{
-      maxWidth: 600, margin: '60px auto', padding: 32, background: '#fff',
-      borderRadius: 'var(--radius-lg)', boxShadow: 'var(--shadow-lg)', textAlign: 'center'
-    }}>
-      <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 24, color: 'var(--gray-900)', marginBottom: 12 }}>
-        REMALJ Carewell Portals
-      </h2>
-      <p style={{ color: 'var(--gray-600)', fontSize: 14, lineHeight: 1.6, marginBottom: 20 }}>
-        To access your designated school portal, please enter the direct forward slash URL in your browser address bar:
-      </p>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, textAlign: 'left' }}>
-        <div style={{ padding: 12, background: 'var(--gray-50)', borderRadius: 8, border: '1px solid var(--gray-200)' }}>
-          <code>/admin</code> — Administrator Portal (Student Onboarding & Roster)
-        </div>
-        <div style={{ padding: 12, background: 'var(--gray-50)', borderRadius: 8, border: '1px solid var(--gray-200)' }}>
-          <code>/accountant</code> — Accountant Portal (Payments & Fee Notices)
-        </div>
-        <div style={{ padding: 12, background: 'var(--gray-50)', borderRadius: 8, border: '1px solid var(--gray-200)' }}>
-          <code>/parent</code> — Parent Portal (Child Progress & Fees)
-        </div>
-        <div style={{ padding: 12, background: 'var(--gray-50)', borderRadius: 8, border: '1px solid var(--gray-200)' }}>
-          <code>/teacher</code> — Staff / Teacher Portal (Grading & Attendance)
-        </div>
-        <div style={{ padding: 12, background: 'var(--gray-50)', borderRadius: 8, border: '1px solid var(--gray-200)' }}>
-          <code>/student</code> — Student Portal (Grades & Timetable)
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function AppRoutes() {
   const location = useLocation();
-
-  // Portals require authentication sign-in (persisted across page refresh)
-  const [authed, setAuthed] = useState(() => {
-    let stored = {};
-    try { stored = JSON.parse(localStorage.getItem('says_authed_portals') || '{}') || {}; }
-    catch { /* The server session can still restore admin access. */ }
-    const user = getAuthUser();
-    // These flags select the restore flow; /auth/me still gates admin access.
-    const restoreAdmin = Boolean(getAuthToken()) && (stored.admin === true || portalForRole(user?.role || user?.portalRole) === 'admin');
-    return {
-      ...stored,
-      admin: restoreAdmin,
-      accountant: stored.accountant === true,
-      parent: stored.parent === true,
-      teacher: stored.teacher === true,
-      student: stored.student === true,
-    };
-  });
-
-  const resumeAdminUser = useRef(authed.admin || authed.accountant ? getAuthUser()?.id : null);
-
-  // Browser preferences never establish administrator privileges.
-  const [adminRole, setAdminRole] = useState(null);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('says_authed_portals', JSON.stringify(authed));
-    } catch (e) {}
-  }, [authed]);
-
-  useEffect(() => {
-    try {
-      if (adminRole) localStorage.setItem('says_admin_role', adminRole);
-      else localStorage.removeItem('says_admin_role');
-    } catch (e) {}
-  }, [adminRole]);
-
-  const getPortalFromPath = (pathname) => {
-    if (pathname.includes('/admin')) return 'admin';
-    if (pathname.includes('/accountant')) return 'accountant';
-    if (pathname.includes('/parent')) return 'parent';
-    if (pathname.includes('/student')) return 'student';
-    if (pathname.includes('/teacher')) return 'teacher';
-    return 'admin';
-  };
-
-  const activePortal = getPortalFromPath(location.pathname);
-  const [adminSession, setAdminSession] = useState('checking');
-  const [verifiedAdminToken, setVerifiedAdminToken] = useState(null);
-  const [verifiedSessionPortal, setVerifiedSessionPortal] = useState(null);
+  const activePortal = location.pathname.split('/')[1];
+  const [access, setAccess] = useState(null);
   const [sessionError, setSessionError] = useState('');
   const [sessionRetry, setSessionRetry] = useState(0);
+  const [challenge, setChallenge] = useState(null);
+  const [prompt, setPrompt] = useState(false);
+  const [checking, setChecking] = useState(Boolean(getAuthToken()));
+  const token = getAuthToken();
+  const isAuthed = Boolean(token && access?.token === token && access.portal === activePortal);
+  const adminRole = isAuthed && activePortal === 'admin' ? access.role : null;
+
   useEffect(() => {
-    if (!['admin', 'accountant'].includes(activePortal) || !authed[activePortal]) return;
-    let active = true;
-    const token = getAuthToken();
-    setAdminRole(null); setAdminSession('checking'); setSessionError('');
-    api.getVerifiedSession().then(session => {
-      if (!active || token !== getAuthToken()) return;
-      const role = session.user.role || session.user.portalRole;
-      if (session.requiresSecondFactor || session.user.requiresSecondFactor === true || !sessionRoleAllowed(activePortal, role)) {
-        setAuthed(current => ({ ...current, [activePortal]: false })); setAdminSession('login'); return;
+    let generation = 0;
+    let observed = getAuthToken();
+    let revision = localStorage.getItem(SESSION_REVISION);
+    async function verify(force = false) {
+      const current = getAuthToken();
+      const latest = localStorage.getItem(SESSION_REVISION);
+      const changed = observed !== current || latest !== revision;
+      if (changed || !current && force) {
+        clearPrivateCache();
+        setChallenge(null);
       }
-      setAuthUser({ ...session.user, role, ...(activePortal === 'admin' ? { adminRole: role } : {}), requiresSecondFactor: false });
-      setAdminRole(activePortal === 'admin' ? role : null); setVerifiedSessionPortal(activePortal); setVerifiedAdminToken(token); setAdminSession('ready');
-    }).catch(error => {
-      if (!active) return;
-      if ([401, 403].includes(error.status)) { setAuthed(current => ({ ...current, [activePortal]: false })); setAdminSession('login'); }
-      else { setSessionError(error.message); setAdminSession('error'); }
-    });
-    return () => { active = false; };
-  }, [activePortal, authed.admin, authed.accountant, sessionRetry]);
-  useEffect(() => {
-    const reauthenticate = () => { resumeAdminUser.current = getAuthUser()?.id; setAdminSession('login'); setAuthed(current => ({ ...current, [activePortal]: false })); };
-    const verified = () => { setAdminSession('checking'); setSessionRetry(value => value + 1); };
-    window.addEventListener('says_reauthenticate', reauthenticate);
-    window.addEventListener('says_session_verified', verified);
-    return () => { window.removeEventListener('says_reauthenticate', reauthenticate); window.removeEventListener('says_session_verified', verified); };
-  }, [activePortal]);
-  const isAuthed = authed[activePortal] && (!['admin', 'accountant'].includes(activePortal) || (adminSession === 'ready' && verifiedSessionPortal === activePortal && verifiedAdminToken === getAuthToken()));
+      observed = current;
+      revision = latest;
+      const seq = ++generation;
+      if (force || changed || !current) {
+        setAccess(null);
+        setSessionError('');
+        setChecking(Boolean(current));
+      }
+      if (!current || !REQUIRES_AUTH.includes(activePortal)) {
+        setChecking(false);
+        if (!current && (changed || force)) setPrompt(latest?.startsWith('expired:') || (changed && !latest?.startsWith('logout:')));
+        return;
+      }
+      const previous = getAuthUser();
+      try {
+        const session = await api.getVerifiedSession();
+        if (seq !== generation || current !== getAuthToken()) return;
+        const role = session.user.role || session.user.portalRole;
+        if (previous?.id && previous.id !== session.user.id) {
+          api.logout();
+          setPrompt(true);
+          return;
+        }
+        if (!sessionRoleAllowed(activePortal, role)) {
+          setAccess(null);
+          setPrompt(false);
+          return;
+        }
+        if (session.requiresSecondFactor || session.user.requiresSecondFactor === true) {
+          api.logout();
+          if (['admin','accountant'].includes(activePortal))
+            setChallenge({token:current, id:session.user.id, portal:activePortal, setup:Boolean(session.pinSetupRequired)});
+          else setPrompt(true);
+          return;
+        }
+        const user = { ...session.user, role, requiresSecondFactor:false };
+        if (activePortal === 'admin') {
+          user.adminRole = role;
+          localStorage.setItem('says_admin_role', role);
+        }
+        if (JSON.stringify(user) !== JSON.stringify(previous)) setAuthUser(user);
+        setSessionError('');
+        setPrompt(false);
+        setAccess({token:current, portal:activePortal, role, id:user.id, revision:latest});
+      } catch (error) {
+        if (seq !== generation || current !== getAuthToken()) return;
+        setAccess(null);
+        if (error.status !== 403) setSessionError(error.message);
+        else setSessionError('This account cannot access the portal.');
+      } finally {
+        if (seq === generation) setChecking(false);
+      }
+    }
+    const changed = () => verify(true);
+    const storage = event => {
+      if ((event.key === SESSION_REVISION || event.key === 'auth_token' || event.key === null)
+        && (observed !== getAuthToken() || revision !== localStorage.getItem(SESSION_REVISION))) changed();
+    };
+    const focus = () => verify();
+    const restore = event => { if (event.persisted) verify(true); };
+    const hide = event => {
+      if (event.persisted) {
+        generation++;
+        setAccess(null);
+        setChecking(true);
+      }
+    };
+    const promptLogin = () => {
+      const pending = getAuthToken();
+      const previous = getAuthUser();
+      if (pending) api.logout();
+      setPrompt(true);
+      if (pending && previous?.id && ['admin','accountant'].includes(activePortal)) {
+        const seq = generation;
+        api.getVerifiedSession(pending).then(session => {
+          if (seq !== generation || session.user.id !== previous.id || !sessionRoleAllowed(activePortal, session.user.role)) return;
+          if (session.requiresSecondFactor || session.user.requiresSecondFactor === true)
+            setChallenge({token:pending, id:previous.id, portal:activePortal, setup:Boolean(session.pinSetupRequired)});
+        }).catch(() => {});
+      }
+    };
+    window.addEventListener('storage', storage);
+    window.addEventListener('says_session_changed', changed);
+    window.addEventListener('says_reauthenticate', promptLogin);
+    window.addEventListener('focus', focus);
+    window.addEventListener('pageshow', restore);
+    window.addEventListener('pagehide', hide);
+    setChallenge(null);
+    verify(true);
+    return () => {
+      generation++;
+      window.removeEventListener('storage', storage);
+      window.removeEventListener('says_session_changed', changed);
+      window.removeEventListener('says_reauthenticate', promptLogin);
+      window.removeEventListener('focus', focus);
+      window.removeEventListener('pageshow', restore);
+      window.removeEventListener('pagehide', hide);
+    };
+  }, [activePortal, sessionRetry]);
 
   const handleSignOut = () => {
-    resumeAdminUser.current = null;
-    setAdminRole(null); setVerifiedAdminToken(null); setAdminSession('checking');
-    setAuthToken(null);
-    setAuthUser(null);
-    setAuthed((prev) => {
-      const next = { ...prev, [activePortal]: false };
-      try {
-        localStorage.setItem('says_authed_portals', JSON.stringify(next));
-      } catch (e) {}
-      return next;
-    });
+    if (access?.token === getAuthToken()) api.logout();
   };
 
   // Automatic Inactivity Logout (5 minutes timeout)
@@ -203,38 +201,24 @@ function AppRoutes() {
       if (logoutTimer) clearTimeout(logoutTimer);
       events.forEach(evt => window.removeEventListener(evt, resetInactivityTimer));
     };
-  }, [isAuthed, activePortal]);
+  }, [isAuthed, activePortal, access?.token]);
 
   const renderPortalView = (portalKey, Component) => {
-    if (['admin', 'accountant'].includes(portalKey) && authed[portalKey] && (adminSession !== 'ready' || verifiedSessionPortal !== portalKey || verifiedAdminToken !== getAuthToken())) return <SchoolLoading error={sessionError} onRetry={() => setSessionRetry(value => value + 1)}/>;
-    if (!authed[portalKey]) {
-      return (
-        <LoginPage
-          portal={portalKey}
-          onLoginSuccess={(role) => {
-            const resumePage = ['admin', 'accountant'].includes(portalKey) && resumeAdminUser.current && resumeAdminUser.current === getAuthUser()?.id;
-            if (!resumePage) openPortalOnDashboard(portalKey);
-            resumeAdminUser.current = null;
-            if (role && portalKey === 'admin') {
-              setAdminRole(role);
-              localStorage.setItem('says_admin_role', role);
-              window.dispatchEvent(new Event('says_admin_role_changed'));
-            }
-            setAuthed((prev) => {
-              const next = { ...prev, [portalKey]: true };
-              localStorage.setItem('says_authed_portals', JSON.stringify(next));
-              return next;
-            });
-          }}
-        />
-      );
-    }
+    if (checking || sessionError) return <SchoolLoading error={sessionError} onRetry={() => setSessionRetry(value => value + 1)}/>;
+    if (!isAuthed || activePortal !== portalKey) return (
+      <>
+        {prompt && <p role="alert" style={{textAlign:'center', padding:12}}>{SIGN_IN_AGAIN}</p>}
+        <LoginPage key={challenge ? 'challenge' : localStorage.getItem(SESSION_REVISION)}
+          portal={portalKey} challenge={challenge?.portal === portalKey ? challenge : null}
+          onLoginSuccess={() => { if (!challenge) openPortalOnDashboard(portalKey); }} />
+      </>
+    );
     if (portalKey === 'teacher' && ['preschool_teacher','preschool_head'].includes(getAuthUser()?.role)) return <PreschoolPortal />;
     return <Component onSignOut={handleSignOut} initialAdminRole={adminRole} />;
   };
 
   return (
-    <PortalDataProvider key={`${activePortal}-${Boolean(isAuthed)}`} enabled={Boolean(isAuthed)}>
+    <PortalDataProvider key={`${activePortal}-${isAuthed ? access.revision || access.id : "guest"}`} enabled={Boolean(isAuthed)}>
     <div className="app" id="app-root">
       {location.pathname !== '/' && <Topbar
         activePortal={activePortal}

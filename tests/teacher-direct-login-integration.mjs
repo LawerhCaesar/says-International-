@@ -5,13 +5,14 @@ try {
  for (const pending of [false, true]) {
   const page = await browser.newPage(); let passcodeCalls = 0;
   const user = { id: 'teacher-uuid', email: 'class@example.org', role: 'teacher', teacher_designation: 'class_teacher', class_assigned: 'Basic 7A', full_name: 'Class Teacher' };
-  await page.route('**/api/**', route => {
+  await page.route('https://**',route=>route.abort());
+ await page.route('**/api/**', route => {
    const path = new URL(route.request().url()).pathname;
    if (/verify-class-teacher|class-teacher-login/.test(path)) passcodeCalls++;
    const body = path.endsWith('/auth/login') ? { token: 'eyJ-teacher-session', user, requiresSecondFactor: pending } : path.endsWith('/auth/me') ? { user, requiresSecondFactor: pending } : [];
    return route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
   });
-  await page.goto('http://127.0.0.1:5179/#/teacher');
+  await page.goto((process.env.TEST_BASE_URL || 'http://127.0.0.1:5179') + '/#/teacher');
   await page.locator('#teacher-email').fill(user.email);
   await page.locator('#teacher-password').fill('test-password');
   await page.getByRole('button', { name: 'Sign In', exact: true }).click();

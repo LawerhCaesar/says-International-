@@ -5,7 +5,7 @@ import { extractReportRemarks } from '../lib/terminalReportRemarks.js';
 import { assertCompulsoryInitialBill } from '../lib/initialBillRules.js';
 import { hasConfirmedPayment } from '../lib/pvPaymentHistory.js';
 import { feeTemplateSnapshot } from '../lib/feeTemplateContract.js';
-import { isSessionVerificationError, sessionRoleAllowed } from '../lib/sessionVerification.js';
+import { portalLink, isSessionVerificationError, sessionRoleAllowed } from '../lib/sessionVerification.js';
 import { voucherProviders, supportsVoucherItemProviders } from '../lib/pvProviders.js';
 import { identityRetry, recoveryPayload, listRetryOperations } from '../lib/identityRetry.js';
 import { validateTimetableWorkspace, validatePublishedTimetable } from '../lib/timetableRules.js';
@@ -14,12 +14,8 @@ import { stripCredentials } from '../lib/recordRules.js';
 import { allocationNotes } from '../lib/paymentAllocations.js';
 /**
  * REMALJ Carewell Inspirational School - Backend & SMS Gateway API Service Client
- * Backend Base URL: https://rcis-backend.onrender.com/api/v1
- * SMS Gateway: SMSOnlineGH (v4 API)
  */
-
-const LIVE_API_ORIGIN = 'https://rcis-backend.onrender.com/api/v1';
-const API_BASE_URL = import.meta.env?.VITE_API_BASE_URL || 'https://rcis-backend.onrender.com/api/v1';
+const API_BASE_URL = '/api/v1';
 
 function requireUacPhone(value) {
   const phone = String(value || '').trim();
@@ -44,12 +40,55 @@ export function extractAuthToken(res) {
   ).trim();
 }
 
-function applyAuthSession(res) {
-  const token = extractAuthToken(res);
-  if (token) setAuthToken(token);
-  const user = res?.user || res?.data?.user;
-  if (user) setAuthUser(user);
-  return token;
+export const SESSION_REVISION = 'says_session_revision';
+export const SIGN_IN_AGAIN = 'Please sign in again to continue.';
+
+export function clearPrivateCache() {
+  pendingCreates.clear();
+  localStorage.removeItem('remalj-portal-live-data-v3');
+  localStorage.removeItem('registered_accounts');
+  try {
+    sessionStorage.removeItem('says-session-snapshot-v1');
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith('says-finance-retry-input:')) sessionStorage.removeItem(key);
+    }
+  } catch { /* Browser storage may be disabled. */ }
+}
+
+function publishSession(kind) {
+  localStorage.setItem(SESSION_REVISION, kind + ':' + crypto.randomUUID());
+  window.dispatchEvent(new Event('says_session_changed'));
+}
+
+export function completeSignIn(token, user, portal) {
+  if (!token?.trim() || !user?.id || user.requiresSecondFactor !== false || !sessionRoleAllowed(portal, user.role))
+    throw new Error('A verified account is required for this portal.');
+  clearPrivateCache();
+  setAuthUser(user);
+  setAuthToken(token.trim());
+  publishSession('login');
+}
+
+function endSession(kind) {
+  clearPrivateCache();
+  setAuthToken(null);
+  setAuthUser(null);
+  localStorage.removeItem('says_admin_role');
+  localStorage.removeItem('says_authed_portals');
+  publishSession(kind);
+}
+
+function expired(token, response, endpoint) {
+  if (token === getAuthToken() && (token || !localStorage.getItem(SESSION_REVISION)?.startsWith('expired:'))) {
+    endSession('expired');
+    window.dispatchEvent(new Event('says_reauthenticate'));
+  }
+  const error = Object.assign(new Error(SIGN_IN_AGAIN), {status:401});
+  if (response) error.trace = {
+    path: API_BASE_URL + endpoint.split('?')[0].replace(/\/(score-sheets|terminal-reports|reports)\/[^/]+/g, '/$1/:id'),
+    utc: new Date().toISOString(), status:401, requestId:response.headers.get('x-request-id'),
+  };
+  return error;
 }
 
 export function hasLiveDatabaseSession() {
@@ -97,7 +136,7 @@ export function getUserFullName(user = getAuthUser()) {
 
 export function setAuthUser(user) {
   if (user) {
-    localStorage.setItem('auth_user', JSON.stringify(user));
+    localStorage.setItem('auth_user', JSON.stringify(stripCredentials(user)));
   } else {
     localStorage.removeItem('auth_user');
   }
@@ -108,9 +147,11 @@ const pendingCreates = new Map();
 async function createOnce(endpoint, payload, { multipart = false, cacheSuccess = true, durableIdentity = false, replayCompleted = true } = {}) {
   if (endpoint.startsWith('/finance/') && getAuthUser()?.requiresSecondFactor === true) throw new Error('Complete server-side PIN verification before submitting. No request was sent.');
   const body = JSON.stringify(payload);
+  const startingToken = getAuthToken();
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
   const retry = durableIdentity ? await identityRetry(endpoint, getAuthUser()?.id || getAuthToken() || 'public', payload, localStorage, { replayCompleted }) : null;
   const key = retry?.key || Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  if (startingToken !== getAuthToken()) throw new Error(SIGN_IN_AGAIN);
   const scope = `${getAuthToken()}:${endpoint}:${key}`;
   if (pendingCreates.has(scope)) return pendingCreates.get(scope);
   const requestBody = multipart ? new FormData() : body;
@@ -140,112 +181,59 @@ async function stableBillKey(payload) {
   return `bill:${Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')}`;
 }
 
-async function originalAuthRequest(endpoint, options = {}) {
-  const urls = [`${API_BASE_URL}${endpoint}`];
-  if (import.meta.env?.DEV && API_BASE_URL.startsWith('/') && LIVE_API_ORIGIN) {
-    urls.push(`${LIVE_API_ORIGIN}${endpoint}`);
-  }
-  const token = getAuthToken();
-
-  const headers = {
-    ...options.headers,
-  };
-
-  if (!(options.body instanceof FormData) && !headers['Content-Type']) {
-    headers['Content-Type'] = 'application/json';
-  }
-
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
-  const config = {
-    ...options,
-    headers,
-  };
-
-  let lastError = null;
-  for (const url of urls) {
-  try {
-    const response = await fetch(url, config);
-      const text = await response.text();
-      let data = null;
-      if (text && text.trim()) {
-        try {
-          data = JSON.parse(text);
-        } catch {
-          data = null;
-        }
-      }
-    if (!response.ok) {
-      let errorMessage = `HTTP ${response.status} ${response.statusText}`;
-        if (data && data.detail) {
-          if (Array.isArray(data.detail)) {
-            console.error(`[FastAPI 422 Validation Error on ${endpoint}]:`, data.detail);
-            const formatted = data.detail
-              .map(d => {
-                const loc = Array.isArray(d.loc) ? d.loc.filter(x => x !== 'body').join('.') : d.loc;
-                return `[${loc}]: ${d.msg}`;
-              })
-              .join('; ');
-            errorMessage = `FastAPI Validation Error (HTTP 422): ${formatted}`;
-          } else {
-            errorMessage = typeof data.detail === 'string'
-              ? data.detail
-              : JSON.stringify(data.detail);
-          }
-        } else if (data && data.message) {
-          errorMessage = data.message;
-        } else if (response.status >= 500) {
-          errorMessage = `The school server is temporarily unavailable (HTTP ${response.status}). Please try again shortly. If this continues, contact the system administrator.`;
-        } else if (text && text.trim() && !/^\s*</.test(text)) {
-          errorMessage = text.trim().slice(0, 300);
-        }
-        lastError = new Error(errorMessage);
-        lastError.status = response.status;
-        lastError.payload = data;
-        lastError.retryAfter = response.headers.get('Retry-After');
-        if (token === getAuthToken() && isSessionVerificationError(lastError) && !endpoint.startsWith('/auth/')) window.dispatchEvent(new Event('says_reauthenticate'));
-        if (response.status >= 400 && response.status < 500) throw lastError;
-        continue;
-      }
-      if (data !== null && data !== undefined) return data;
-      return { success: true, status: response.status };
-  } catch (err) {
-      lastError = err instanceof TypeError
-        ? new Error('Unable to connect to the school server. Check your internet connection and try again shortly.')
-        : err;
-      if (err?.status >= 400 && err?.status < 500) throw err;
-      if (err && /FastAPI|HTTP 4/.test(String(err.message || ''))) throw err;
-    }
-  }
-  console.warn(`[API Client Warning] Request to ${endpoint} failed:`, lastError?.message);
-  throw lastError || new Error(`Request to ${endpoint} failed`);
-}
+const publicEndpoints = new Set([
+  '/auth/login', '/auth/card-scan', '/auth/register', '/auth/class-teacher/login',
+  '/auth/forgot-password/request-otp', '/auth/forgot-password/verify-otp', '/auth/forgot-password/reset',
+]);
 
 export async function request(endpoint, options = {}) {
-  if (endpoint.startsWith('/auth/') || endpoint.startsWith('/sims-auth/')) return originalAuthRequest(endpoint, options);
-  const { includeResponseMetadata = false, ...fetchOptions } = options;
-  const token = getAuthToken();
-  const headers = { ...options.headers };
-  if (!(options.body instanceof FormData)) headers['Content-Type'] ||= 'application/json';
+  const { includeResponseMetadata = false, pdf = false, loginToken, ...fetchOptions } = options;
+  const activeToken = getAuthToken();
+  const revision = localStorage.getItem(SESSION_REVISION);
+  const assertCurrent = () => {
+    if (activeToken !== getAuthToken() || revision !== localStorage.getItem(SESSION_REVISION))
+      throw Object.assign(new Error('Session changed. Please retry from the current account.'), {code:'SESSION_CHANGED'});
+  };
+  const publicCall = publicEndpoints.has(endpoint) ||
+    (endpoint === '/admissions/applications' && options.method === 'POST' && !activeToken);
+  const pin = ['/auth/verify-admin-pin','/auth/admin-pin'].includes(endpoint);
+  const authenticating = loginToken !== undefined && (endpoint === '/auth/me' || pin);
+  const signIn = publicCall || authenticating || pin;
+  const token = publicCall ? '' : authenticating ? loginToken : activeToken;
+  if (!publicCall && !token) throw expired(activeToken);
+  const headers = Object.fromEntries(Object.entries(options.headers || {}).filter(([key]) => key.toLowerCase() !== 'authorization'));
+  if (pdf) headers.Accept = 'application/pdf';
+  else if (!(options.body instanceof FormData)) headers['Content-Type'] ||= 'application/json';
   if (token) headers.Authorization = `Bearer ${token}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
-    const response = await fetch(`${API_BASE_URL}${endpoint}`, { ...fetchOptions, headers, signal: controller.signal });
+    const response = await fetch(`${API_BASE_URL}${endpoint}`, { ...fetchOptions, headers, cache: 'no-store', redirect: 'error', signal: controller.signal });
+    assertCurrent();
+    if (response.status === 401 && !signIn) throw expired(activeToken, response, endpoint);
+    if (pdf && response.ok) {
+      if (!/^application\/pdf\b/i.test(response.headers.get('content-type') || '')) throw new Error('The issued PDF is unavailable.');
+      const blob = await response.blob();
+      const signature = await blob.slice(0, 5).text();
+      assertCurrent();
+      if (signature !== '%PDF-') throw new Error('The issued PDF was invalid.');
+      return blob;
+    }
     const text = await response.text();
-    if (token !== getAuthToken()) throw new Error('Session changed. Please retry from the current account.');
+    assertCurrent();
     let data;
     try { data = text ? JSON.parse(text) : null; }
-    catch { throw new Error('The server returned an invalid JSON response. The operation was not confirmed.'); }
+    catch { if (response.ok) throw new Error('The server returned an invalid JSON response. The operation was not confirmed.'); }
     if (!response.ok || data?.success === false) {
       const detail = data?.detail || data?.message || `HTTP ${response.status}`;
       const message = Array.isArray(detail) ? detail.map(item => `${(item.loc || []).filter(part => part !== 'body').join(' → ') || 'Request'}: ${item.msg || 'Invalid value'}`).join('; ') : typeof detail === 'string' ? detail : 'The server rejected this request.';
       const error = new Error(message);
       error.status = response.status;
       error.payload = data;
-      if (isSessionVerificationError(error)) window.dispatchEvent(new Event('says_reauthenticate'));
+      error.retryAfter = response.headers.get('Retry-After');
+      if (!signIn && isSessionVerificationError(error)) {
+        window.dispatchEvent(new Event('says_reauthenticate'));
+      }
       throw error;
     }
     if (response.status === 204) return { success: true, status: 204 };
@@ -690,7 +678,7 @@ function saveRegisteredAccount(acc) {
     const raw = localStorage.getItem('registered_accounts');
     const list = raw ? JSON.parse(raw) : {};
     list[acc.email.toLowerCase()] = acc;
-    localStorage.setItem('registered_accounts', JSON.stringify(list));
+    localStorage.setItem('registered_accounts', JSON.stringify(stripCredentials(list)));
   } catch (e) {}
 }
 
@@ -835,12 +823,8 @@ export function ensureDemoClassTeacherAccounts() {
         changed = true;
       }
     });
-    if (changed) localStorage.setItem('registered_accounts', JSON.stringify(list));
+    if (changed) localStorage.setItem('registered_accounts', JSON.stringify(stripCredentials(list)));
   } catch (e) {}
-}
-
-function loginFromDemoTeacher() {
-  return null;
 }
 
 export const api = {
@@ -882,27 +866,27 @@ export const api = {
     const payload = await recoveryPayload(current);
     return createOnce(record.endpoint, payload, { durableIdentity: true, cacheSuccess: false, replayCompleted: false });
   },
-  getVerifiedSession: async () => {
+  getVerifiedSession: async (loginToken) => {
     const token = getAuthToken();
-    const result = await request('/auth/me');
+    const result = await request('/auth/me', { loginToken });
     if (token !== getAuthToken()) throw new Error('Session changed while checking verification. Please retry.');
     if (!result?.user?.id || typeof result.requiresSecondFactor !== 'boolean') throw new Error('The backend did not return a valid session verification response.');
     return result;
   },
   verifyAdminPin: (pin, setupPassword) => api.verifySessionPin(pin, setupPassword, 'admin'),
-  verifySessionPin: async (pin, setupPassword, portal = 'admin') => {
+  verifySessionPin: async (pin, setupPassword, portal = 'admin', candidate) => {
     const primaryToken = getAuthToken();
     const result = await request(setupPassword === undefined ? '/auth/verify-admin-pin' : '/auth/admin-pin', {
-      method: 'POST', body: JSON.stringify(setupPassword === undefined ? { pin } : { pin, password: setupPassword }),
+      loginToken: candidate?.token, method: 'POST', body: JSON.stringify(setupPassword === undefined ? { pin } : { pin, password: setupPassword }),
     });
     if (primaryToken !== getAuthToken()) throw new Error('Session changed while verifying PIN. Sign in again.');
     const token = extractAuthToken(result);
     if (!token || !result.user?.id || result.requiresSecondFactor !== false || result.user.requiresSecondFactor === true) throw new Error('The server did not confirm a fully verified session.');
     const role = result.user.role || result.user.portalRole;
     if (!sessionRoleAllowed(portal, role)) throw new Error('This account does not have access to the selected portal.');
-    setAuthToken(token);
-    setAuthUser({ ...result.user, role, ...(portal === 'admin' ? { adminRole: role } : {}), requiresSecondFactor: false });
-    window.dispatchEvent(new Event('says_session_verified'));
+    const expectedId = candidate?.id ?? getAuthUser()?.id;
+    if (expectedId && expectedId !== result.user.id) throw new Error('The verified account changed. Sign in again.');
+    if (!candidate) completeSignIn(token, { ...result.user, role, requiresSecondFactor:false }, portal);
     return { ...result, role };
   },
   // --- Auth & User Access ---
@@ -915,67 +899,12 @@ export const api = {
       password: credentials.password,
       portal: credentials.portal,
     };
-    try {
-    const res = await request('/auth/login', {
-      method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      applyAuthSession(res);
-      if (!extractAuthToken(res) && credentials.portal && ['admin', 'accountant'].includes(String(credentials.portal).toLowerCase())) {
-        try {
-          const sims = await request('/sims-auth/login', {
-            method: 'POST',
-            body: JSON.stringify({
-              email: credentials.email,
-              password: credentials.password,
-            }),
-          });
-          applyAuthSession(sims);
-          return { ...res, ...sims };
-        } catch {
-    return res;
-        }
-      }
-      return res;
-    } catch (err) {
-      const portal = String(credentials.portal || '').toLowerCase();
-      if (['admin', 'accountant', 'head_admin', 'sub_admin'].includes(portal)) {
-        try {
-          const sims = await request('/sims-auth/login', {
-            method: 'POST',
-            body: JSON.stringify({
-              email: credentials.email,
-              password: credentials.password,
-            }),
-          });
-          applyAuthSession(sims);
-          return sims;
-        } catch {
-          // keep original login error
-        }
-      }
-      if (portal === 'teacher') {
-        const demo = loginFromDemoTeacher(credentials);
-        if (demo) return demo;
-      }
-      throw err;
-    }
+    return request('/auth/login', { method: 'POST', body: JSON.stringify(payload) });
   },
 
-  cardScan: async (cardData) => {
-    // cardData: { cardId, portal }
-    const res = await request('/auth/card-scan', {
-      method: 'POST',
-      body: JSON.stringify(cardData),
-    });
-    if (res && extractAuthToken(res)) applyAuthSession(res);
-    return res;
-  },
+  cardScan: cardData => request('/auth/card-scan', { method:'POST', body:JSON.stringify(cardData) }),
 
-  logout: () => {
-    setAuthToken(null);
-    setAuthUser(null);
-  },
+  logout: () => endSession('logout'),
 
   registerUser: async (userData) => {
     // userData: { fullName, email, phone, role, password, portal }
@@ -999,7 +928,6 @@ export const api = {
       }),
     });
     // Only write to localStorage when the backend API successfully confirmed registration
-    if (res && extractAuthToken(res)) applyAuthSession(res);
     saveRegisteredAccount({
       id: res?.user?.id || `usr_${Date.now()}`,
       email: cleanEmail,
@@ -1038,7 +966,7 @@ export const api = {
         const key = (identifier || '').toLowerCase();
         if (list[key]) {
           list[key].password = newPassword;
-          localStorage.setItem('registered_accounts', JSON.stringify(list));
+          localStorage.setItem('registered_accounts', JSON.stringify(stripCredentials(list)));
         }
       }
     } catch (e) {}
@@ -1109,7 +1037,7 @@ export const api = {
         };
       }
 
-      localStorage.setItem('registered_accounts', JSON.stringify(list));
+      localStorage.setItem('registered_accounts', JSON.stringify(stripCredentials(list)));
     } catch (err) {}
 
     return res || { success: true, message: `System Administrator successfully updated password for user account [${cleanId}].` };
@@ -1183,7 +1111,6 @@ export const api = {
         portal: 'teacher',
       }),
     });
-    if (res && extractAuthToken(res)) applyAuthSession(res);
     return res;
   },
 
@@ -1199,7 +1126,6 @@ export const api = {
         passcode,
       }),
     });
-    if (res && extractAuthToken(res)) applyAuthSession(res);
     return res;
   },
 
@@ -2114,13 +2040,11 @@ export const api = {
   sendUserCredentialsSms: async (userData) => {
     const phone = String(userData.phone || userData.phone_number || '').trim();
     if (!phone) return { status: 'not_requested' };
-    const portal = ['teacher', 'class_teacher', 'preschool_teacher'].includes(userData.role)
-      ? 'teacher' : (['student', 'parent', 'accountant'].includes(userData.role) ? userData.role : 'admin');
     const messageText = [
       `REMALJ Carewell: Hello ${userData.fullName}, your account has been created.`,
       `Login email: ${userData.email}`,
       `Password: ${userData.password}`,
-      `Portal: ${window.location.origin}/${portal}`,
+      `Portal: ${portalLink(userData.role)}`,
       'Keep these credentials private and change your password after signing in.',
     ].join('\n');
     return api.sendSms({ recipientPhone: phone, messageText, senderId: 'RCIS' });
@@ -2792,21 +2716,21 @@ export const api = {
 };
 
 
-export async function downloadIssuedReport(id) {
-  const token = getAuthToken();
-  if (!token || !id) throw new Error('Sign in to open the issued report.');
-  const response = await fetch(API_BASE_URL + '/academic/terminal-reports/' + encodeURIComponent(id) + '/artifact', {
-    headers: { Authorization: 'Bearer ' + token, Accept: 'application/pdf' },
-    cache: 'no-store',
-  });
-  if (!response.ok || !/^application\/pdf\b/i.test(response.headers.get('content-type') || ''))
-    throw new Error('The issued PDF is unavailable. Check access and try again.');
-  const blob = await response.blob();
-  if (token !== getAuthToken() || await blob.slice(0, 5).text() !== '%PDF-')
-    throw new Error('The session changed or the PDF was invalid.');
+async function downloadReport(endpoint, filename) {
+  const blob = await request(endpoint, { pdf:true });
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);
-  link.download = 'terminal-report-' + id + '.pdf';
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+
+export async function downloadIssuedReport(id) {
+  if (!id) throw new Error('Select an issued report.');
+  return downloadReport('/academic/terminal-reports/' + encodeURIComponent(id) + '/artifact', 'terminal-report-' + id + '.pdf');
+}
+
+export async function downloadPreschoolReport(id) {
+  if (!id) throw new Error('Select an approved report.');
+  return downloadReport('/preschool/reports/' + encodeURIComponent(id) + '/pdf', 'Preschool-report-' + id + '.pdf');
 }

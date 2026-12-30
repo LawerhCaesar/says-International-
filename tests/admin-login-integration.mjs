@@ -2,10 +2,12 @@
 import assert from 'node:assert/strict';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser=await chromium.launch({headless:true,...(process.env.CHROME_EXECUTABLE ? {executablePath:process.env.CHROME_EXECUTABLE} : {})});
+const base = process.env.TEST_BASE_URL || 'http://127.0.0.1:5179';
 try{
 for(const [pin,role] of [['2468','head_admin'],['2468','sub_admin']]){
  const page=await browser.newPage();let pinCalls=0,sessionChecks=0,verified=false,protectedBeforeVerified=0,delaySession=false,sessionGate=null,releaseSession=null;
  const user={id:'admin-uuid',email:'admin@test.com',role,portalRole:'admin',fullName:'Test Admin'};
+ await page.route('https://**',route=>route.abort());
  await page.route('**/api/**',async route=>{
   const req=route.request(),path=new URL(req.url()).pathname;let data=[],status=200;
   if(path.endsWith('/auth/login')) data={token:'opaque-provisional',requiresSecondFactor:true,user};
@@ -21,7 +23,7 @@ for(const [pin,role] of [['2468','head_admin'],['2468','sub_admin']]){
   }
   await route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
  });
- await page.goto('http://127.0.0.1:5179/#/admin');
+ await page.goto(base+'/#/admin');
  await page.locator('#admin-email').fill('admin@test.com');
  await page.locator('#admin-password').fill('test-password');
  await page.getByRole('button',{name:'Sign In',exact:true}).click();
@@ -48,7 +50,7 @@ for(const [pin,role] of [['2468','head_admin'],['2468','sub_admin']]){
   }, cachedRole);
   delaySession=true;sessionGate=new Promise(resolve=>{releaseSession=resolve;});
   await page.reload();
-  await page.getByRole('status').filter({hasText:'Checking your database session'}).waitFor();
+  await page.getByRole('status').filter({hasText:'REMALJ'}).waitFor();
   assert.equal(await page.getByText('Head Administrator',{exact:true}).count(),0);
   assert.equal(await page.getByText('👑 HEAD ADMIN',{exact:true}).count(),0);
   delaySession=false;releaseSession();
@@ -90,24 +92,25 @@ for(const [pin,role] of [['2468','head_admin'],['2468','sub_admin']]){
 }
 for (const portal of ['accountant','teacher','parent','student']) {
  const page=await browser.newPage();let sessionChecks=0;
+ await page.route('https://**',route=>route.abort());
  await page.route('**/api/**',async route=>{
    const path=new URL(route.request().url()).pathname;
    if(path.endsWith('/auth/me')||path.endsWith('/verify-admin-pin'))sessionChecks++;
    let data=[];
    if(path.endsWith('/auth/login'))data={token:'eyJ-test-token',user:{id:'user-'+portal,email:'test@example.com',role:portal,fullName:'Test User'}};
-   if(['teacher','accountant'].includes(portal) && path.endsWith('/auth/me')) data={user:{id:'user-'+portal,email:'test@example.com',role:portal},requiresSecondFactor:false};
+   if(path.endsWith('/auth/me')) data={user:{id:'user-'+portal,email:'test@example.com',role:portal},requiresSecondFactor:false};
    if(path.endsWith('/students/me/dashboard'))data={stats:[],schedule:[],assignments:[],deadlines:[]};
    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(data)});
  });
- await page.goto(`http://127.0.0.1:5179/#/${portal}`);
+ await page.goto(`${base}/#/${portal}`);
  await page.locator(`#${portal}-email`).fill('test@example.com');
  await page.locator(`#${portal}-password`).fill('test-password');
  await page.getByRole('button',{name:'Sign In',exact:true}).click();
  await page.getByRole('button',{name:'Sign Out',exact:true}).waitFor();
- assert.equal(await page.evaluate(p=>JSON.parse(localStorage.getItem('says_authed_portals'))?.[p],portal),true);
+ assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('auth_user')).role),portal);
  await page.reload();
  await page.getByRole('button',{name:'Sign Out',exact:true}).waitFor();
- if(portal==='accountant') assert.ok(sessionChecks>=2); else assert.equal(sessionChecks,portal==='teacher'?1:0);
+ assert.ok(sessionChecks>=3);
  await page.getByRole('button',{name:'Sign Out',exact:true}).click();
  await page.locator(`#${portal}-email`).waitFor();
  await page.close();

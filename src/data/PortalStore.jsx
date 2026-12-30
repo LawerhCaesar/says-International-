@@ -1387,6 +1387,7 @@ function readData(enabled) {
 }
 
 export function PortalDataProvider({ children, enabled = false }) {
+  const ownerToken = useRef(getAuthToken());
   const [data, rawSetData] = useState(() => readData(enabled));
   const mountedRef = useRef(true);
   const mutationEpochRef = useRef(0);
@@ -1403,7 +1404,7 @@ export function PortalDataProvider({ children, enabled = false }) {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
-  useEffect(() => { if (enabled) persistSnapshot(data); }, [data, enabled]);
+  useEffect(() => { if (enabled && ownerToken.current === getAuthToken()) persistSnapshot(data); }, [data, enabled]);
   const onboardLocksRef = useRef(new Map());
   const applicationSubmitLocksRef = useRef(new Map());
   const recentRosterIdsRef = useRef(new Set());
@@ -3087,7 +3088,7 @@ export function PortalDataProvider({ children, enabled = false }) {
         device: device || (typeof navigator !== 'undefined' ? navigator.userAgent.split(' ')[0] : 'Web Device'),
       };
       try {
-        await api.createSecurityAlert(alert);
+        if (hasLiveDatabaseSession()) await api.createSecurityAlert(alert);
       } catch (e) {
         console.warn('Backend security alert fallback:', e);
       }

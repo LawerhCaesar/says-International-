@@ -13,9 +13,9 @@ test('terminal report contract rejects generic success, missing identity and mal
 });
 
 test('terminal report request retains period, subclass and creche scope',async()=>{
-  globalThis.localStorage={getItem:()=>null};
+  globalThis.localStorage={getItem:key=>key==="auth_token"?"test":null};
   let requested;
-  globalThis.fetch=async url=>{requested=new URL(url);return new Response(JSON.stringify({reports:[]}),{headers:{'Content-Type':'application/json'}});};
+  globalThis.fetch=async url=>{requested=new URL(url,"https://test.invalid");return new Response(JSON.stringify({reports:[]}),{headers:{'Content-Type':'application/json'}});};
   const scope={report_type:'individual_year_group',academic_year:'2025/2026',term:'Term 3',class_level:'Basic 2',sub_class:'Basic 2B',department:'Lower Primary',preview_creche:'false'};
   await api.getAssessmentReport(scope);
   assert.ok(requested.pathname.endsWith('/academic/assessment-reports'));

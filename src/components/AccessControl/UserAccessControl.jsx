@@ -1,3 +1,4 @@
+import { portalLink } from '../../lib/sessionVerification';
 import { validClassTeacherSelection } from '../../lib/classTeacherCatalog';
 import SchoolPrintHeader from '../School/SchoolPrintHeader';
 import ViewportModal from '../Modal/ViewportModal';
@@ -1680,7 +1681,7 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
 
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
                   <span style={{ color: 'var(--text-muted)' }}>Portal URL:</span>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: '#0369a1' }}>{window.location.origin}</span>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: '#0369a1' }}>{portalLink(slipUser.role)}</span>
                 </div>
               </div>
 
@@ -1695,7 +1696,7 @@ export default function UserAccessControl({ adminRole = 'head_admin' }) {
                 <button
                   type="button"
                   onClick={() => {
-                    const text = `REMALJ CAREWELL ACCESS CREDENTIALS\nName: ${slipUser.fullName}\nRole: ${slipUser.role.toUpperCase()}\nLogin: ${slipUser.email}\nPassword: ${slipUser.password || 'Stored in the database'}${slipUser.passcode ? `\nClass Teacher Passcode: ${slipUser.passcode}` : ''}\nStaff ID: ${slipUser.staffId || ''}\nPortal: ${window.location.origin}`;
+                    const text = `REMALJ CAREWELL ACCESS CREDENTIALS\nName: ${slipUser.fullName}\nRole: ${slipUser.role.toUpperCase()}\nLogin: ${slipUser.email}\nPassword: ${slipUser.password || 'Stored in the database'}${slipUser.passcode ? `\nClass Teacher Passcode: ${slipUser.passcode}` : ''}\nStaff ID: ${slipUser.staffId || ''}\nPortal: ${portalLink(slipUser.role)}`;
                     copyToClipboard(text, 'slip-full');
                   }}
                   style={{

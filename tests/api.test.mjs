@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { api, request, getAuthToken, setAuthToken, setAuthUser, hasLiveDatabaseSession } from '../src/services/api.js';
 function storage(){ const items=new Map(); return {getItem:k=>items.get(k)||null,setItem:(k,v)=>items.set(k,String(v)),removeItem:k=>items.delete(k)}; }
-beforeEach(()=>{globalThis.localStorage=storage();globalThis.sessionStorage=storage();globalThis.window=new EventTarget();});
+beforeEach(()=>{globalThis.localStorage=storage();globalThis.sessionStorage=storage();globalThis.window=new EventTarget();setAuthToken("synthetic");});
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
 // Build the same API module with Vite's compile-time flag explicitly enabled.
 // No project env file is changed and every HTTP request remains mocked.
@@ -23,6 +23,7 @@ test('unreadable network responses preserve uncertainty and never replay a payme
   assert.equal(calls, 1);
 });
 test('session checks send opaque bearer tokens and still reject server-denied sessions', async () => {
+  setAuthToken(null);
   assert.equal(hasLiveDatabaseSession(), false);
   setAuthToken('   ');
   assert.equal(hasLiveDatabaseSession(), false);
@@ -102,11 +103,12 @@ test('application retries retain an idempotency key and concurrent creates share
   await api.submitApplication(body);
   assert.equal(calls.length,1, 'a repeated confirmed submission reuses the saved response');
 });
-test('login uses the original persistent auth storage',async()=>{
+test('login does not publish a provisional session',async()=>{
+  setAuthToken(null);
   globalThis.fetch=async()=>json({token:'eyJ-test-token',user:{id:'admin-id',role:'admin'}});
   await api.login({email:'admin@test.com',password:'test',portal:'admin'});
-  assert.equal(localStorage.getItem('auth_token'),'eyJ-test-token');
-  assert.equal(JSON.parse(localStorage.getItem('auth_user')).id,'admin-id');
+  assert.equal(localStorage.getItem('auth_token'),null);
+  assert.equal(localStorage.getItem('auth_user'),null);
   assert.equal(sessionStorage.getItem('auth_token'),null);
 });
 test('assessment writes require raw POST with a kind, key and all tests',async()=>{
@@ -467,7 +469,7 @@ test('bill item revisions require a saved version and confirm the same invoice',
 
 test('assessment report request preserves scope and surfaces backend rejection', async () => {
   globalThis.fetch = async url => {
-    const query = new URL(url).searchParams;
+    const query = new URL(url,'https://test.invalid').searchParams;
     assert.equal(query.get('academic_year'), '2026/2027');
     assert.equal(query.get('subject'), 'Language & Literacy');
     assert.equal(query.get('report_type'), 'subject');
@@ -514,7 +516,7 @@ test('UAC credentials SMS includes the issued login and correct portal', async (
   assert.equal(sent.recipientPhone,'233241112222');
   assert.match(sent.messageText,/Login email: teacher@example.test/);
   assert.match(sent.messageText,/Password: Issued123!/);
-  assert.match(sent.messageText,/https:\/\/school.example\/teacher/);
+  assert.match(sent.messageText,/https:\/\/www\.remaljcarewell\.com\/#\/teacher/);
 });
 test('UAC credentials SMS skips accounts without a phone and reports gateway failure', async () => {
   globalThis.fetch = async () => { throw new Error('must not send'); };

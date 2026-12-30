@@ -6,6 +6,7 @@ try {
  const testRole=process.env.SESSION_TEST_ROLE||'accountant';
  const user={id:'accounts-1',role:testRole,fullName:'Accounts Test',email:'accounts@test.com'};
  await page.addInitScript(role=>{localStorage.setItem('auth_token','primary');localStorage.setItem('auth_user',JSON.stringify({id:'accounts-1',role}));localStorage.setItem('says_authed_portals',JSON.stringify({accountant:true}));localStorage.setItem('says_accountant_active_nav','Account Records');},testRole);
+ await page.route('https://**',route=>route.abort());
  await page.route('**/api/**',async route=>{
   const req=route.request(),path=new URL(req.url()).pathname;let status=200,data=[];
   if(path.endsWith('/auth/me'))data={user,requiresSecondFactor:!verified,pinSetupRequired:false};

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { validateJournal, statementTotals, filterBills } from '../src/lib/accountingRules.js';
 import { accountingList, accountingWrite } from '../src/services/accounting.js';
 const json=value=>new Response(JSON.stringify(value),{status:200});
-globalThis.localStorage={getItem:()=>null};
+globalThis.localStorage={getItem:k=>k==='auth_token'?'synthetic':null};
 test('journals require balanced, positive, single-sided cent amounts',()=>{
  assert.equal(validateJournal([{account_id:'a',debit:0.1,credit:0},{account_id:'b',debit:0.2,credit:0},{account_id:'c',debit:0,credit:0.3}]),0.3);
  for(const lines of [[],[{account_id:'a',debit:5,credit:0},{account_id:'b',debit:0,credit:4}],[{account_id:'a',debit:1,credit:1},{account_id:'b',debit:0,credit:1}],[{account_id:'a',debit:1.001,credit:0},{account_id:'b',debit:0,credit:1.001}]]) assert.throws(()=>validateJournal(lines));

@@ -2,7 +2,7 @@ import { sessionRoleAllowed } from '../../lib/sessionVerification.js';
 import SchoolContactDetails from '../School/SchoolContactDetails';
 import React, { useEffect, useRef, useState } from 'react';
 import { Mail, Lock, Eye, EyeOff, ArrowRight, LogIn, CreditCard, ScanLine, ShieldCheck, Camera, X, User, Phone, ArrowLeft, CheckCircle2, MessageSquareCode } from 'lucide-react';
-import { api, setAuthToken, setAuthUser, getAuthUser, isClassTeacherAccount, extractAuthToken } from '../../services/api';
+import { api, completeSignIn, isClassTeacherAccount, extractAuthToken } from '../../services/api';
 import { usePortalData } from '../../data/PortalStore';
 import './Login.css';
 
@@ -86,28 +86,24 @@ const PORTAL_CONFIG = {
   },
 };
 
-export default function LoginPage({ portal, onLoginSuccess }) {
+export default function LoginPage({ portal, onLoginSuccess, challenge }) {
   const cfg = PORTAL_CONFIG[portal] || PORTAL_CONFIG.admin;
   const { addSecurityAlert } = usePortalData() || {};
 
   // View state: 'login' | 'forgot' | 'signup'
-  const [pinSetupRequired, setPinSetupRequired] = useState(false);
+  const [pinSetupRequired, setPinSetupRequired] = useState(Boolean(challenge?.setup));
   const [pinPassword, setPinPassword] = useState('');
   const [pinConfirm, setPinConfirm] = useState('');
   const [pinRetryAt, setPinRetryAt] = useState(0);
   const pinLock = useRef(false);
+  // Only this form can use the provisional bearer. Never publish it to other tabs.
+  const candidate = useRef(challenge);
+  const mounted = useRef(false);
   useEffect(() => {
-    if (!['admin', 'accountant'].includes(portal)) return;
-    let active = true;
-    api.getVerifiedSession().then(session => {
-      if (!active) return;
-      if (sessionRoleAllowed(portal, session.user.role || session.user.portalRole) && (session.requiresSecondFactor || session.user.requiresSecondFactor === true)) {
-        setPinStep(true); setPinSetupRequired(Boolean(session.pinSetupRequired));
-        setAuthUser({ ...session.user, requiresSecondFactor: true });
-      }
-    }).catch(() => {});
-    return () => { active = false; };
-  }, [portal]);
+    mounted.current = true;
+    candidate.current = challenge;
+    return () => { mounted.current = false; candidate.current = null; };
+  }, []);
 
   const [viewMode, setViewMode] = useState('login');
 
@@ -140,10 +136,9 @@ export default function LoginPage({ portal, onLoginSuccess }) {
   // General Form States
   const [loading, setLoading] = useState(false);
   const [error,   setError]   = useState('');
-  const [success, setSuccess] = useState(false);
 
   // Admin 2-Factor Security PIN State
-  const [pinStep, setPinStep] = useState(false);
+  const [pinStep, setPinStep] = useState(Boolean(challenge));
   const [adminPin, setAdminPin] = useState('');
 
   const videoRef = useRef(null);
@@ -228,60 +223,18 @@ export default function LoginPage({ portal, onLoginSuccess }) {
     setLoading(true);
 
     try {
-      if (loginMethod === 'password') {
-        const result = await api.login({ email, password, portal });
-        clearLoginLockout(loginIdentifier);
-        const liveToken = extractAuthToken(result) || result.token;
-        if (liveToken) setAuthToken(liveToken);
-        const userObj = result.user || { email, role: portal };
-        if (portal === 'teacher') {
-          await finishTeacherLogin(userObj);
-          return;
-        }
-        setAuthUser({
-          ...userObj,
-          fullName: userObj.fullName || userObj.full_name || userObj.name || email,
-          name: userObj.fullName || userObj.name || email,
-          role: userObj.role || portal,
-        });
-      } else if (loginMethod === 'card') {
-        const result = await api.cardScan({ cardId, portal });
-        const liveToken = extractAuthToken(result) || result.token;
-        if (liveToken) setAuthToken(liveToken);
-        const userObj = result.user || { cardId, role: portal };
-        setAuthUser({
-          ...userObj,
-          fullName: userObj.fullName || userObj.full_name || userObj.name || `Student ${cardId}`,
-          name: userObj.fullName || userObj.name || `Student ${cardId}`,
-          role: userObj.role || portal,
-        });
-      }
-      setLoading(false);
-
-      if (['admin', 'accountant'].includes(portal)) {
-        const session = await api.getVerifiedSession();
-        setAuthUser({ ...session.user, requiresSecondFactor: session.requiresSecondFactor });
-        if (!sessionRoleAllowed(portal, session.user.role || session.user.portalRole)) throw new Error('This account does not have access to the selected portal.');
-        if (!session.requiresSecondFactor && session.user.requiresSecondFactor !== true) {
-          const role = session.user.role || session.user.portalRole;
-          setSuccess(true); onLoginSuccess(role); return;
-        }
-        setPinSetupRequired(Boolean(session.pinSetupRequired));
-        setPinStep(true);
-        setError('');
-        return;
-      }
-
-      setSuccess(true);
-      setTimeout(() => onLoginSuccess(), 900);
+      const result = loginMethod === 'password'
+        ? await api.login({ email, password, portal })
+        : await api.cardScan({ cardId, portal });
+      clearLoginLockout(loginIdentifier);
+      await verifyLogin(result);
     } catch (err) {
-      if (portal === 'teacher') { setAuthToken(null); setAuthUser(null); }
       setLoading(false);
       if (addSecurityAlert) {
         addSecurityAlert({
           portal: portal || 'admin',
-          targetAccount: email || cardId || `${portal} account`,
-          reason: err.message || `Failed login attempt on ${portal.toUpperCase()} portal`,
+          targetAccount: email || `${portal} account`,
+          reason: `Failed login attempt on ${portal.toUpperCase()} portal`,
           severity: portal === 'admin' || portal === 'accountant' ? 'High' : 'Medium'
         });
       }
@@ -292,36 +245,35 @@ export default function LoginPage({ portal, onLoginSuccess }) {
     }
   };
 
-  const finishTeacherLogin = async (loginUser = {}) => {
-    // Only the server can declare password authentication complete.
-    const verified = await api.getVerifiedSession();
-    if (verified.requiresSecondFactor || verified.user.requiresSecondFactor === true) {
-      throw new Error('The backend still requires additional verification for this teacher account. Ask the administrator to enable direct email-and-password login for class teachers.');
-    }
-    const role = String(verified.user.role || '').toLowerCase();
-    if (!['teacher', 'class_teacher', 'preschool_teacher','preschool_head'].includes(role)) {
-      throw new Error('This account is not authorised for the Teacher Portal.');
-    }
-    const sameUser = loginUser.id && String(loginUser.id) === String(verified.user.id);
-    const user = {
-      ...verified.user,
-      teacher_designation: verified.user.teacher_designation || verified.user.teacherDesignation || (sameUser ? loginUser.teacher_designation || loginUser.teacherDesignation : undefined),
-      is_class_teacher: verified.user.is_class_teacher ?? verified.user.isClassTeacher ?? (sameUser ? loginUser.is_class_teacher ?? loginUser.isClassTeacher : false),
-    };
-    const classTeacher = role === 'class_teacher' || isClassTeacherAccount(user);
-    setAuthUser({
-      ...user,
-      fullName: user.fullName || user.full_name || user.name || email,
-      classAssigned: user.classAssigned || user.class_assigned || '',
-      staffId: user.staffId || user.staff_id || '',
-      teacherDesignation: classTeacher ? 'class_teacher' : 'subject_teacher',
-      isClassTeacher: classTeacher,
-      requiresSecondFactor: false,
-    });
+  async function verifyLogin(result) {
+    const token = extractAuthToken(result);
+    if (!token) throw new Error('No session was issued. Please sign in again.');
+    const session = await api.getVerifiedSession(token);
+    if (!mounted.current) return;
+    const role = session.user.role || session.user.portalRole;
+    const loginUser = result.user || result.data?.user;
+    if (!sessionRoleAllowed(portal, role) || (loginUser?.id && loginUser.id !== session.user.id))
+      throw new Error('This account does not have access to the selected portal.');
     setLoading(false);
-    setSuccess(true);
+    if (session.requiresSecondFactor || session.user.requiresSecondFactor === true) {
+      if (!['admin','accountant'].includes(portal)) throw new Error('The backend still requires additional verification. Contact the school administrator.');
+      candidate.current = { token, id:session.user.id };
+      setPinSetupRequired(Boolean(session.pinSetupRequired));
+      setPinStep(true);
+      return;
+    }
+    const user = { ...session.user, role, requiresSecondFactor:false };
+    if (portal === 'teacher') {
+      const classTeacher = role === 'class_teacher' || isClassTeacherAccount(user);
+      user.classAssigned = user.classAssigned || user.class_assigned || '';
+      user.staffId = user.staffId || user.staff_id || '';
+      user.teacherDesignation = classTeacher ? 'class_teacher' : 'subject_teacher';
+      user.isClassTeacher = classTeacher;
+    }
+    user.fullName = user.fullName || user.full_name || user.name || email;
     onLoginSuccess();
-  };
+    completeSignIn(token, user, portal);
+  }
 
   // Step 2: Handle Admin Security PIN Verification
   const handlePinSubmit = async (e) => {
@@ -333,9 +285,14 @@ export default function LoginPage({ portal, onLoginSuccess }) {
     if (pinSetupRequired && (!pinPassword || adminPin !== pinConfirm)) { setError('Enter your account password and matching new PINs.'); return; }
     pinLock.current = true; setLoading(true);
     try {
-      const result = await api.verifySessionPin(adminPin, pinSetupRequired ? pinPassword : undefined, portal);
+      const pending = candidate.current;
+      if (!pending) throw new Error('Please sign in again.');
+      const result = await api.verifySessionPin(adminPin, pinSetupRequired ? pinPassword : undefined, portal, pending);
+      if (!mounted.current || candidate.current !== pending) return;
+      candidate.current = null;
       setAdminPin(''); setPinPassword(''); setPassword(''); setPinConfirm('');
-      setSuccess(true); onLoginSuccess(result.role);
+      onLoginSuccess();
+      completeSignIn(extractAuthToken(result), { ...result.user, role:result.role, requiresSecondFactor:false }, portal);
     } catch (err) {
       if (err.status === 409) setPinSetupRequired(true);
       if (err.status === 429) {
@@ -428,20 +385,7 @@ export default function LoginPage({ portal, onLoginSuccess }) {
         role: targetRole,
         password: regPass
       });
-      if (res.token) setAuthToken(res.token);
-      const registeredRole = res.user?.role || targetRole;
-      const userPayload = {
-        ...(res.user || {}),
-        fullName: res.user?.fullName || res.user?.full_name || regFullName.trim(),
-        name: res.user?.fullName || regFullName.trim(),
-        email: regEmail.trim().toLowerCase(),
-        role: registeredRole,
-      };
-      setAuthUser(userPayload);
-
-      setLoading(false);
-      setSuccess(true);
-      setTimeout(() => onLoginSuccess(registeredRole), 900);
+      await verifyLogin(res);
     } catch (err) {
       setLoading(false);
       setError(err.message || 'Account registration failed. Please try again.');
@@ -502,22 +446,12 @@ export default function LoginPage({ portal, onLoginSuccess }) {
       {/* Right form panel */}
       <div className="login-right">
         <div className="login-form-wrap">
-          {success ? (
-            <div className="login-success animate-fade-up">
-              <div className="login-success__icon">✅</div>
-              <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 800, color: 'var(--gray-900)' }}>
-                {viewMode === 'signup' ? 'Account Created Successfully!' : 'Sign-in Successful!'}
-              </h2>
-              <p style={{ color: 'var(--gray-500)', fontSize: 14 }}>
-                Welcome back. Loading your portal…
-              </p>
-            </div>
-          ) : pinStep ? (
+          {pinStep ? (
             /* 2-Factor Admin Security PIN Verification View */
             <div className="animate-fade-up">
               <button
                 type="button"
-                onClick={() => { setPinStep(false); setAdminPin(''); setError(''); }}
+                onClick={() => { candidate.current = null; setPinPassword(''); setPinConfirm(''); setPinStep(false); setAdminPin(''); setError(''); }}
                 className="form-forgot"
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginBottom: 20 }}
               >
@@ -1015,6 +949,7 @@ export default function LoginPage({ portal, onLoginSuccess }) {
               <div className="login-footer" style={{ marginTop: 24 }}>
                 <strong style={{ fontSize: 14, color: 'var(--gray-900)' }}>REMALJ</strong><br />
                 Carewell Inspirational School · Bogoso<br />
+                <p>Bookmark <a href={`https://www.remaljcarewell.com/#/${portal}`}>www.remaljcarewell.com/#/{portal}</a>. You may need to sign in once on this address.</p>
                 <SchoolContactDetails />
               </div>
             </>
