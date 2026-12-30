@@ -94,7 +94,10 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
   const [saveError, setSaveError] = useState('');
   const students = Array.isArray(propStudents) ? propStudents : (onboardedStudents || []);
 
-  const [studentSearch, setStudentSearch] = useState('');
+  // A displayed name must never filter the next dropdown selection.
+  const [query, setStudentSearch] = useState(null);
+  const studentSearch = query ?? '';
+  const [searchFocused, setSearchFocused] = useState(false);
   const [studentSort, setStudentSort] = useState('AZ'); // 'AZ' | 'ZA' | 'Class'
 
   const initialStudent = students[0] || { fullName: '', studentId: '' };
@@ -162,7 +165,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
       periodStudents.some(student => studentMatchesSelectedClass(student, cls, '') && !detectStudentClassAndSub(student).subClassLevel))
     availableSubClasses.unshift('');
   const handleClassChange = level => {
-    setStudentSearch('');
+    setStudentSearch(null);
     setCustomSubClasses([]);
     setCls(level);
     const options = sections(level);
@@ -208,8 +211,9 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
     ? assignedRoster.filter(student => !visibleKeys.has(learnerKey(student)))
       .sort((a,b) => (a.fullName || '').localeCompare(b.fullName || ''))
     : [];
-  function chooseStudent(student) {
+  function chooseStudent(student, keepQuery = false) {
     if (!student) return;
+    if (!keepQuery) setStudentSearch(null);
     const detected = detectStudentClassAndSub(student);
     setCls(canonicalSchoolClass(detected.classLevel));
     setSubClass(detected.subClassLevel ? normalizeSubClass(detected.classLevel, detected.subClassLevel) : '');
@@ -228,7 +232,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
   const studentKey = learnerKey(selectedStudent);
   useEffect(() => {
     if (!studentSearch.trim() || !studentKey) return;
-    chooseStudent(selectedStudent);
+    chooseStudent(selectedStudent, true);
   }, [studentSearch, studentKey]);
 
   const scope = { requireRegistration, classLevel: cls, subClass, term, year };
@@ -390,7 +394,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
             <select
               aria-label="Sub class level" value={subClass}
               onChange={(e) => {
-                setStudentSearch('');
+                setStudentSearch(null);
                 const val = e.target.value;
                 if (val === '__ADD_NEW__') {
                   const custom = window.prompt(`Enter new custom Sub-Class for ${cls} (e.g. ${cls}A, ${cls}B):`);
@@ -465,6 +469,12 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
                 <label style={{ fontSize: 10.5, fontWeight: 800, color: '#475569', whiteSpace: 'nowrap' }}>Student's Name</label>
+                {studentSearch.trim() && (
+                  <button type="button" onClick={() => setStudentSearch(null)}
+                    style={{ fontSize: 11, color: '#0369a1', textDecoration: 'underline' }}>
+                    Clear search
+                  </button>
+                )}
                 <select
                   value={studentSort}
                   onChange={(e) => setStudentSort(e.target.value)}
@@ -479,7 +489,25 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
                 type="text"
                 aria-label="Search student by name or ID"
                 placeholder="🔍 Search name or ID..."
-                value={studentSearch}
+                value={query !== null && (searchFocused || !studentKey)
+                  ? query : selectedStudent.fullName || selectedStudent.name || ''}
+                onFocus={e => {
+                  setSearchFocused(true);
+                  e.currentTarget.select();
+                }}
+                onBlur={() => setSearchFocused(false)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    if (studentKey) {
+                      chooseStudent(selectedStudent);
+                      e.currentTarget.blur();
+                    }
+                  } else if (e.key === 'Escape') {
+                    setStudentSearch(null);
+                    e.currentTarget.blur();
+                  }
+                }}
                 onChange={(e) => setStudentSearch(e.target.value)}
                 style={{ width: '100%', padding: '3px 6px', border: '1px solid #0f3a4b', borderRadius: 4, fontSize: 11, marginBottom: 4, background: '#f8fafc' }}
               />
