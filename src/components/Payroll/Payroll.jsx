@@ -19,8 +19,10 @@ import {
   MinusCircle,
   CircleCheck,
 } from 'lucide-react';
-import { getAuthUser } from '../../services/api';
+import { requiresPayrollReturn } from '../../services/payrollRosterReview.mjs';
+import { getAuthUser, getAuthToken } from '../../services/api';
 import {
+  canReadOwnSlip,
   money,
   pesewas,
   permitted,
@@ -67,7 +69,8 @@ const monthTitle = (period) =>
   new Date(period + '-01T12:00:00Z').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 const showItems = (items) => items.map((i) => i.label + ' ' + money(i.amount)).join(' · ') || '—';
 const formatError = (e) =>
-  e.status === 404
+  e.status === 401 ? 'Sign in again to access payroll.'
+    : e.status === 404
     ? 'Payroll service unavailable. Check the backend deployment.'
     : e.status === 403
       ? 'Your account cannot access this payroll operation.'
@@ -165,7 +168,7 @@ function Register({ rows, annual = false }) {
 }
 
 function Slip({ row, period }) {
-  if (!row) return <p>No paid payslip is available for this month.</p>;
+  if (!row) return <p>No paid payslip for this month.</p>;
   return (
     <Printable>
       <h2>Payslip · {monthTitle(period)}</h2>
@@ -392,7 +395,7 @@ function Overview({ run, eligible, missing, period, navigate }) {
   const t = totals(rows);
   const paid = rows.filter((r) => r.payment).length;
   const step =
-    missing.length && !released.includes(status)
+    missing.length && !released.includes(status) && status !== 'submitted'
       ? 0
       : { open: 1, returned: 1, draft: 1, submitted: 2, approved: 3, partially_paid: 3, paid: 4 }[status];
   const target = ['setup', 'run', 'run', 'payment', 'report'][step];
@@ -563,7 +566,7 @@ function Overview({ run, eligible, missing, period, navigate }) {
   );
 }
 
-function Panel({ data, view, period, role, save, navigate }) {
+function Panel({ data, view, period, role, save, navigate, reviewRequired }) {
   const [employee, setEmployee] = useState('');
   if (view === 'self') return <Slip row={data.payslip} period={period} />;
   if (view === 'annual')
@@ -581,7 +584,7 @@ function Panel({ data, view, period, role, save, navigate }) {
     rows = run?.lines || [],
     eligible = staff.filter((s) => s.eligible),
     missing = eligible.filter((s) => !s.profile);
-  const can = (action) => permitted(role, action, status);
+  const can = (action) => permitted(role, action, status) && !(action === 'approve' && reviewRequired);
   const select = (people) => <ChooseStaff rows={people} value={employee} onChange={setEmployee} />;
   if (view === 'history')
     return history.length ? (
@@ -633,9 +636,9 @@ function Panel({ data, view, period, role, save, navigate }) {
             Submit for approval
           </button>
         )}
-        {can('approve') && (
+        {can('return') && (
           <div className="pr-decisions">
-            <form
+            {can('approve') && <form
               onSubmit={(e) => {
                 e.preventDefault();
                 save('approve');
@@ -646,7 +649,7 @@ function Panel({ data, view, period, role, save, navigate }) {
                 {rows.length === 1 ? 'employee' : 'employees'} and GHS {money(totals(rows).net)} net pay.
               </label>
               <button className="pr-primary">Approve payroll</button>
-            </form>
+            </form>}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -686,8 +689,24 @@ function Panel({ data, view, period, role, save, navigate }) {
 }
 export default function Payroll({ self = false, initial = 'overview' }) {
   const user = getAuthUser();
-  const allowed = self ? ['teacher', 'class_teacher', 'subject_teacher'] : ['head_admin', 'accountant'];
-  if (!user?.id || !allowed.includes(user.role)) return <p role="alert">Payroll access is restricted.</p>;
+  const [session] = useState(() => ({ id: user?.id, role: user?.role, token: getAuthToken() }));
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    const check = () => {
+      const next = getAuthUser();
+      if (next?.id !== session.id || next?.role !== session.role || getAuthToken() !== session.token)
+        setExpired(true);
+    };
+    window.addEventListener('storage', check);
+    window.addEventListener('says_auth_changed', check);
+    check();
+    return () => {
+      window.removeEventListener('storage', check);
+      window.removeEventListener('says_auth_changed', check);
+    };
+  }, [session]);
+  const allowed = self ? canReadOwnSlip(user?.role) : ['head_admin', 'accountant'].includes(user?.role);
+  if (expired || !session.token || !user?.id || user.id !== session.id || user.role !== session.role || !allowed) return <p role="alert">Payroll access is restricted.</p>;
   return <Workspace key={user.id + user.role} role={user.role} self={self} initial={initial} />;
 }
 const months = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'));
@@ -727,7 +746,10 @@ function Workspace({ role, self, initial }) {
           if (current) setData(value);
         })
         .catch((e) => {
-          if (current) setError(formatError(e));
+          if (current) {
+            setData(null);
+            setError(formatError(e));
+          }
         });
     } else setError('Select a valid month.');
     return () => {
@@ -752,16 +774,20 @@ function Workspace({ role, self, initial }) {
     try {
       await writePayroll(data, action, payload);
       setData(null);
-      setNotice('Saved. Refreshing the payroll records.');
+      setNotice('Changes saved.');
       setRefresh((n) => n + 1);
     } catch (e) {
       setData(null);
-      setError(formatError(e) + ' Change unconfirmed. Refresh and check history before retrying.');
+      if (e.status === 409) {
+        setNotice('Payroll changed. Review the refreshed records before retrying.');
+        setRefresh(n => n + 1);
+      } else setError(formatError(e) + ' Change unconfirmed. Refresh and check history before retrying.');
     } finally {
       lock.current = false;
       setBusy(false);
     }
   }
+  const reviewRequired = data && !self && view !== 'annual' && requiresPayrollReturn(data);
   return (
     <div className="pr-workspace" data-view={view}>
       <header>
@@ -851,10 +877,13 @@ function Workspace({ role, self, initial }) {
         )}
         {!error && (!data || busy || notice) && (
           <p role="status">
-            {busy ? 'Saving…' : notice ? (data ? 'Changes saved.' : notice) : 'Loading payroll…'}
+            {busy ? 'Saving…' : data ? notice : 'Loading payroll…'}
           </p>
         )}
-        {data && <Panel key={view + period + refresh} {...{ data, view, period, role, save, navigate }} />}
+        {reviewRequired && (
+          <p role="alert" className="pr-error">Eligible staff have changed since submission. A Head Admin must return this run for correction.</p>
+        )}
+        {data && <Panel key={view + period + refresh} {...{ data, view, period, role, save, navigate, reviewRequired }} />}
       </fieldset>
     </div>
   );

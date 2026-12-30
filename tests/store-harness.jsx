@@ -1,3 +1,4 @@
+import '../src/index.css';
 import { MemoryRouter } from 'react-router-dom';
 import Topbar from '../src/components/Topbar/Topbar';
 import AdminPortal from '../src/portals/AdminPortal';
@@ -30,6 +31,10 @@ function Probe() {
   const data = usePortalData();
   useEffect(() => { window.testStore = data; }, [data]);
   const view = new URLSearchParams(location.search).get('view');
+  if (view === 'payroll-teacher') return <MemoryRouter>
+    <Topbar activePortal="teacher" isAuthed onSignOut={() => { setAuthToken(null); setAuthUser(null); }} />
+    <TeacherPortal />
+  </MemoryRouter>;
   if (view === 'admin-alerts') return <MemoryRouter>
     <Topbar activePortal="admin" isAuthed adminRole={getAuthUser()?.role} />
     <AdminPortal initialAdminRole={getAuthUser()?.role} />
@@ -46,6 +51,13 @@ window.mountStore = (role = 'accountant', enabled = true, userId = 'test-user', 
   setAuthToken('eyJ-test-token');setAuthUser({...userData,id:userId,role});
   root.render(<PortalDataProvider key={`${role}-${enabled}-${++mountVersion}`} enabled={enabled}><Probe /></PortalDataProvider>);
 };
-window.mountStore('accountant', new URLSearchParams(location.search).has('enabled'));
+const demo = new URLSearchParams(location.search).get('demo');
+if (['teacher','head_admin','accountant'].includes(demo)) {
+  localStorage.setItem('says_teacher_active_nav','My Payslips');
+  localStorage.setItem('says_admin_active_nav','Payroll Management');
+  localStorage.setItem('says_accountant_active_nav','Payroll Management');
+  window.mountStore(demo,false,demo);
+  setAuthToken('mock-'+demo);
+} else window.mountStore('accountant', new URLSearchParams(location.search).has('enabled'));
 
 window.studentsAreSamePerson = studentsAreSamePerson;

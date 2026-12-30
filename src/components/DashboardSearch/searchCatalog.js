@@ -286,6 +286,18 @@ export const SEARCH_CATALOG = [
 
   // --- Staff / Teacher Portal ---
   {
+    id: 'tea-payslips',
+    title: 'My Payslips',
+    portal: 'teacher',
+    portalLabel: 'Teacher Portal',
+    portalColor: '#1b4d3e',
+    nav: 'My Payslips',
+    category: 'Staff',
+    icon: 'FileText',
+    description: 'View or print your paid monthly payslip.',
+    keywords: ['payroll', 'pay slip', 'salary', 'payslip']
+  },
+  {
     id: 'tea-scoresheet',
     title: 'Score Sheet & Exam Marks Entry',
     portal: 'teacher',

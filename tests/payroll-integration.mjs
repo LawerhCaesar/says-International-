@@ -16,7 +16,7 @@ try {
   page = await browser.newPage({ viewport: { width: 1350, height: 930 } });
   page.setDefaultTimeout(45000);
   page.on('pageerror', (e) => console.error(e.message));
-  let fail = false;
+  let fail = false, conflict = true;
   await page.route('**/*', async (route) => {
     const request = route.request(),
       url = new URL(request.url()),
@@ -54,6 +54,11 @@ try {
       body = request.postDataJSON();
     assert.match(request.headers()['idempotency-key'], /^payroll-[a-f0-9]{64}$/);
     assert.equal(body.version, workspace.version);
+    if (action === 'approve' && conflict) {
+      conflict = false;
+      workspace.version += 'policy';
+      return route.fulfill({status:409,json:{detail:'Policy changed'}});
+    }
     workspace.version += 'x';
     if (action === 'profile') {
       assert.equal(body.basic, 330000);
@@ -86,14 +91,15 @@ try {
     }
     return route.fulfill({ json: { action, period: workspace.period, version: workspace.version } });
   });
-  const open = async (view, role) => {
+  const open = async (view, role, restore = true) => {
     await page.goto('http://127.0.0.1:5179/tests/store-harness.html?view=' + view);
     await page.addStyleTag({ path: 'src/index.css' });
-    await page.evaluate((role) => {
+    await page.evaluate(({role,restore}) => {
       localStorage.setItem('says_admin_active_nav', 'Payroll Management');
-      localStorage.setItem('says_teacher_active_nav', 'My Payslips');
+      if (restore) localStorage.setItem('says_teacher_active_nav', 'My Payslips');
+      else localStorage.removeItem('says_teacher_active_nav');
       window.mountStore(role, false);
-    }, role);
+    }, {role,restore});
   };
   const click = (name) => page.getByRole('button', { name, exact: true }).click();
   const text = (value) => page.getByText(value, { exact: true }).first().waitFor();
@@ -141,6 +147,10 @@ try {
   await click('Prepare & review');
   await page.getByLabel(/I reviewed/).check();
   await page.locator('.pr-workspace').screenshot({ path: output + '/payroll-review.png' });
+  await click('Approve payroll');
+  await text('Payroll changed. Review the refreshed records before retrying.');
+  assert.equal(requests.at(-1).split('/').pop(),workspace.period);
+  await page.getByLabel(/I reviewed/).check();
   await click('Approve payroll');
   await page.getByText(/· Approved/).waitFor();
   await click('Disbursements');
@@ -201,6 +211,46 @@ try {
   await page.emulateMedia({ media: 'print' });
   assert.equal(await page.locator('#root').isVisible(), false);
   assert.equal(await page.locator('.pr-print-only').isVisible(), true);
+  await page.emulateMedia({media:'screen'});
+  for (const role of ['teacher','subject_teacher','class_teacher']) {
+    await open('payroll-teacher',role,false);
+    await page.locator('.sidebar-item').filter({hasText:'My Payslips'}).click();
+    await page.locator('.pr-paper').waitFor();
+    const menu=await page.locator('.sidebar-item').allInnerTexts();
+    assert.match(menu[menu.findIndex(s=>s.includes('Grades'))+1],/My Payslips/);
+    assert.ok(!menu.some(s=>/Schedule|Academic Calendar/.test(s)));
+    await page.locator('.sidebar-item').filter({hasText:'Dashboard'}).click();
+    await page.getByPlaceholder(/Search Teacher Portal/).fill('payslip');
+    await page.locator('.dashboard-search__item-title').filter({hasText:'My Payslips'}).click();
+    await page.locator('.pr-paper').waitFor();
+  }
+  for (const status of [401,403]) {
+    await page.route('**/payroll/me/**',route=>route.fulfill({status,json:{detail:'Denied'}}),{times:1});
+    await click('Refresh payroll');
+    await page.locator('.pr-error').waitFor();
+    assert.equal(await page.locator('.pr-paper,.pr-print-only').count(),0);
+    await click('Try again');
+    await page.locator('.pr-paper').waitFor();
+  }
+  await page.evaluate(()=>{
+    localStorage.setItem('auth_user',JSON.stringify({id:'other-user',role:'teacher'}));
+    window.dispatchEvent(new StorageEvent('storage',{key:'auth_user'}));
+  });
+  await page.locator('.pr-print-only').waitFor({state:'detached'});
+  await open('payroll-teacher','teacher');
+  await page.locator('.pr-paper').waitFor();
+  await click('Sign Out');
+  await page.locator('.pr-paper').waitFor({state:'detached'});
+  assert.equal(await page.locator('.pr-print-only').count(),0);
+  assert.ok(requests.slice(before).every(p=>p.includes('/me/payslips/')));
+  for (const role of ['parent','student','sub_admin']) {
+    const count = requests.length;
+    await open('payroll-teacher',role);
+    await page.locator('.sidebar-item').first().waitFor();
+    assert.equal(await page.locator('.pr-workspace').count(),0);
+    assert.equal(await page.locator('.sidebar-item').filter({hasText:'My Payslips'}).count(),0);
+    assert.equal(requests.length,count);
+  }
   console.log(
     'PASS admin, sub-admin, accountant, salary, preparation, approval, payment, reports, access failure and teacher print',
   );
@@ -210,3 +260,6 @@ try {
 } finally {
   await browser.close();
 }
+
+// The built, isolated API supplies the 105-to-104 exercise and PDF checks.
+if (process.env.PAYROLL_PREVIEW === '1') await import('./payroll-sessions.mjs');

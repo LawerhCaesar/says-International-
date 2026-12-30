@@ -1,3 +1,5 @@
+import Payroll from '../components/Payroll/Payroll';
+import { canReadOwnSlip } from '../services/payroll';
 import { scoreSubjects } from '../lib/scoreScope';
 import { teacherDashboardRows } from '../lib/teacherDashboardRecords';
 import { attendanceRows } from '../lib/attendanceRecords';
@@ -32,7 +34,7 @@ const TEACHER_GREEN = '#204d2d';
 const TEACHER_LIGHT = '#edf8f0';
 const TEACHER_ACCENT = '#2e7a44';
 
-const REMOVED_TEACHER_PAGES = new Set(['Schedule', 'Academic Calendar', 'My Payslips']);
+const REMOVED_TEACHER_PAGES = new Set(['Schedule', 'Academic Calendar']);
 
 const NAV = [
   { icon: <LayoutDashboard size={15}/>, label: 'Dashboard',    badge: null },
@@ -42,11 +44,7 @@ const NAV = [
   { icon: <ClipboardCheck size={15}/>,  label: 'Admissions',   badge: null },
   { icon: <ClipboardList size={15}/>,   label: 'Assignments',  badge: null  },
   { icon: <BookOpen size={15}/>,        label: 'Grades',       badge: null },
-  { icon: <MessageSquare size={15}/>,   label: 'Messages',     badge: null },
-  { icon: <Bus size={15}/>,             label: 'Transport',    badge: null },
-  { icon: <TrendingUp size={15}/>,      label: 'Reports',      badge: null },
-  { icon: <Award size={15}/>,           label: 'Performance',  badge: null },
-  { icon: <Settings size={15}/>,        label: 'Settings',     badge: null },
+  { icon: <FileText size={15}/>, label: 'My Payslips', badge: null },
 ];
 
 const FALLBACK_STUDENTS = [];
@@ -154,7 +152,7 @@ export default function TeacherPortal() {
         teacher_designation: 'class_teacher',
         isClassTeacher: true,
         is_class_teacher: true,
-        role: 'teacher',
+        role: stored.role || 'teacher',
       });
     }
     return undefined;
@@ -208,11 +206,16 @@ export default function TeacherPortal() {
     return () => { cancelled = true; };
   }, [classLabel, teacherLabel]);
 
+  const allowPayslips = canReadOwnSlip(getAuthUser()?.role);
   const SUBJECT_RESTRICTED = ['Students', 'Admissions', 'Transport', 'Messages', 'Operations', 'Settings', 'Terminal Report Cards'];
+
+  const eligiblePage = page => !REMOVED_TEACHER_PAGES.has(page)
+    && (page !== 'My Payslips' || allowPayslips)
+    && (isClassTeacher || !SUBJECT_RESTRICTED.includes(page));
 
   const [activeNav, setActiveNavState] = useState(() => {
     const saved = localStorage.getItem('says_teacher_active_nav') || 'Dashboard';
-    if (REMOVED_TEACHER_PAGES.has(saved) || (!isClassTeacher && SUBJECT_RESTRICTED.includes(saved))) return 'Dashboard';
+    if (!eligiblePage(saved)) return 'Dashboard';
     return saved;
   });
 
@@ -264,15 +267,15 @@ export default function TeacherPortal() {
   }, [activeNav]);
 
   useEffect(() => {
-    if (!isClassTeacher && SUBJECT_RESTRICTED.includes(activeNav)) {
+    if (!eligiblePage(activeNav)) {
       setActiveNav('Dashboard');
     }
-  }, [isClassTeacher, activeNav]);
+  }, [isClassTeacher, allowPayslips, activeNav]);
 
   useEffect(() => {
     const handleNavEvent = (e) => {
       if (e.detail?.portal === 'teacher' && e.detail?.nav) {
-        if (REMOVED_TEACHER_PAGES.has(e.detail.nav) || (!isClassTeacher && SUBJECT_RESTRICTED.includes(e.detail.nav))) {
+        if (!eligiblePage(e.detail.nav)) {
           setActiveNav('Dashboard');
         } else {
           setActiveNav(e.detail.nav);
@@ -282,7 +285,7 @@ export default function TeacherPortal() {
     };
     window.addEventListener('says_navigate', handleNavEvent);
     return () => window.removeEventListener('says_navigate', handleNavEvent);
-  }, [isClassTeacher]);
+  }, [isClassTeacher, allowPayslips]);
 
   const teacherName = teacherLabel || 'Staff';
   const classAssignedLabel = classLabel;
@@ -333,8 +336,7 @@ export default function TeacherPortal() {
             </div>
           </div>
           <span className="sidebar-section-label">Navigation</span>
-          {NAV.slice(0, 7)
-            .filter((item) => isClassTeacher || !SUBJECT_RESTRICTED.includes(item.label))
+          {NAV.filter(item => eligiblePage(item.label))
             .map((item) => (
             <button key={item.label} className={`sidebar-item${activeNav === item.label ? ' active' : ''}`}
               style={activeNav === item.label ? { background: TEACHER_GREEN } : {}}
@@ -566,6 +568,7 @@ export default function TeacherPortal() {
           {activeNav === 'Exam Registration' && <ExamRegistration assignedClasses={assignedClasses} students={reportStudents} initialTarget={registrationTarget} />}
           {activeNav === 'Admissions' && isClassTeacher && <AdmissionsRegister />}
           {activeNav === 'Assignments' && <StaffAssignments />}
+          {activeNav === 'My Payslips' && allowPayslips && <Payroll self />}
           {activeNav === 'Contacts' && <ContactDirectory />}
           {activeNav === 'Reports' && !isClassTeacher && <TeacherReports />}
           {isClassTeacher && ['Reports', 'Terminal Report Cards'].includes(activeNav) && (
@@ -573,7 +576,7 @@ export default function TeacherPortal() {
           )}
 
           {/* ── OTHER VIEWS placeholder ── */}
-          {!['Dashboard', 'Transport', 'Score Sheet [Entry]', 'Students', 'Exam Registration', 'Admissions', 'Assignments', 'Grades', 'Messages', 'Contacts', 'Reports', 'Terminal Report Cards', 'Operations', 'Settings'].includes(activeNav) && (
+          {!['Dashboard', 'Transport', 'Score Sheet [Entry]', 'Students', 'Exam Registration', 'Admissions', 'Assignments', 'Grades', 'My Payslips', 'Messages', 'Contacts', 'Reports', 'Terminal Report Cards', 'Operations', 'Settings'].includes(activeNav) && (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: 400, gap: 12 }}>
               <div style={{ fontSize: 48 }}>🚧</div>
               <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 20, color: 'var(--gray-700)' }}>{activeNav} — Coming Soon</h2>

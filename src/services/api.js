@@ -68,6 +68,7 @@ export function setAuthToken(token) {
   } else {
     localStorage.removeItem('auth_token');
   }
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('says_auth_changed'));
 }
 
 export function getAuthUser() {
@@ -100,6 +101,7 @@ export function setAuthUser(user) {
   } else {
     localStorage.removeItem('auth_user');
   }
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('says_auth_changed'));
 }
 
 const pendingCreates = new Map();

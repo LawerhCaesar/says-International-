@@ -107,3 +107,46 @@ test('retry uses same key, ignores generic success, rejects stale draft and mism
   user.role = 'teacher';
   await assert.rejects(readPayroll(period, 'self'), /inconsistent/);
 });
+
+test('105 submitted lines survive a 104-person roster; no approval or empty return is sent', async t => {
+  const lines = Array.from({length:105},(_,i)=>({...line,staff_id:'s'+i}));
+  const changed = {...data,staff:lines.slice(1).map(r=>({...data.staff[0],staff_id:r.staff_id})),
+    run:{...run,status:'submitted',lines}};
+  assert.equal(validateWorkspace(changed,period).run.lines.length,105);
+  assert.throws(()=>validateWorkspace({...changed,run:{...changed.run,lines:[{...line,net:1}]}},period));
+  globalThis.localStorage={getItem:key=>key==='auth_user'?JSON.stringify({role:'head_admin',id:'reviewer'}):null};
+  let calls=0;
+  globalThis.fetch=async(url,options)=>{
+    calls++;
+    assert.deepEqual(JSON.parse(options.body),{version:'v1',run_id:'run-1',reason:'Staff change'});
+    return Response.json({action:'return',version:'v2',period});
+  };
+  t.after(()=>{delete globalThis.localStorage;delete globalThis.fetch;});
+  await assert.rejects(writePayroll(changed,'approve'),/Eligible staff/);
+  await assert.rejects(writePayroll(changed,'return',{reason:'   '}),/reason/);
+  assert.equal(calls,0);
+  await writePayroll(changed,'return',{reason:'Staff change'});
+  assert.equal(calls,1);
+});
+
+test('self reads use the active identity even for empty periods and never request management data',async t=>{
+  const user={id:'owner',role:'teacher'};
+  globalThis.localStorage={getItem:key=>key==='auth_user'?JSON.stringify(user):'synthetic'};
+  let response={user_id:'owner',period,payslip:null};
+  globalThis.fetch=async(url,options)=>{
+    assert.ok(url.endsWith('/payroll/me/payslips/'+period));
+    assert.equal(options.headers.Authorization,'Bearer synthetic');
+    return Response.json(response);
+  };
+  t.after(()=>{delete globalThis.localStorage;delete globalThis.fetch;});
+  await readPayroll(period,'self');
+  for(const change of [{user_id:'another'},{period:'2026-11'},{payslip:line}]) {
+    response={user_id:'owner',period,payslip:null,...change};
+    await assert.rejects(readPayroll(period,'self'),/inconsistent/);
+  }
+  await assert.rejects(readPayroll(period,'overview'),/restricted/);
+  for(const role of ['student','parent','sub_admin']){
+    user.role=role;
+    for(const view of ['self','annual','run']) await assert.rejects(readPayroll(period,view),/restricted/);
+  }
+});

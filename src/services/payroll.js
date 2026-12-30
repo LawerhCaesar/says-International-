@@ -1,5 +1,7 @@
+import { requiresPayrollReturn } from './payrollRosterReview.mjs';
 import { request, getAuthUser } from './api.js';
 
+export const canReadOwnSlip = role => ['teacher', 'class_teacher', 'subject_teacher'].includes(role);
 export const states = ['draft', 'submitted', 'returned', 'approved', 'partially_paid', 'paid'];
 export const released = ['approved', 'partially_paid', 'paid'];
 export const actions = {
@@ -113,14 +115,6 @@ export function validateWorkspace(data, period) {
   list(run.lines, 'staff_id');
   ensure(run.lines.length > 0);
   run.lines.forEach(validateLine);
-  if (!run.stale && ['draft', 'submitted'].includes(run.status)) {
-    const eligible = new Set(data.staff.filter((s) => s.eligible && s.profile).map((s) => s.staff_id));
-    ensure(
-      eligible.size === data.staff.filter((s) => s.eligible).length &&
-        eligible.size === run.lines.length &&
-        run.lines.every((r) => eligible.has(r.staff_id)),
-    );
-  }
   for (const line of run.lines) {
     ensure((line.method === 'cash' || id(line.destination_masked)) && line.paid === undefined);
   }
@@ -132,23 +126,32 @@ export function validateWorkspace(data, period) {
         ? paid > 0 && paid < run.lines.length
         : paid === 0,
   );
+  requiresPayrollReturn(data);
   return data;
 }
 const root = '/payroll';
 export async function readPayroll(period, view) {
   const self = view === 'self',
     annual = view === 'annual';
+  const account = getAuthUser();
+  if (!account?.id || !(self ? canReadOwnSlip(account.role) : ['head_admin','accountant'].includes(account.role)))
+    throw new Error('Payroll access is restricted.');
+  ensure(/^\d{4}-(0[1-9]|1[0-2])$/.test(period));
   const path = self
     ? '/me/payslips/' + period
     : annual
       ? '/reports/' + period.slice(0, 4)
       : '/periods/' + period;
   const data = await request(root + path, { cache: 'no-store' });
+  const current = getAuthUser();
+  ensure(account.id === current?.id && account.role === current.role);
   if (self) {
-    ensure(data.period === period);
+    ensure(data.period === period && id(data.user_id) && data.user_id === current.id);
     if (data.payslip !== null) {
       validateLine(data.payslip);
-      ensure(data.payslip.payment !== null && data.user_id === getAuthUser()?.id && id(data.user_id));
+      ensure(data.payslip.payment !== null &&
+        (data.payslip.user_id == null || data.payslip.user_id === current.id) &&
+        (data.payslip.period == null || data.payslip.period === period));
     }
   } else if (annual) {
     ensure(data.year === period.slice(0, 4) && data.complete === true);
@@ -170,6 +173,10 @@ export async function writePayroll(workspace, action, fields = {}) {
     { period, version, run } = workspace;
   if (!user?.id || !permitted(user.role, action, run?.status || 'open') || (action === 'submit' && run.stale))
     throw new Error('This payroll action is unavailable.');
+  if (action === 'approve' && requiresPayrollReturn(workspace))
+    throw new Error('Eligible staff have changed since submission. A Head Admin must return this run for correction.');
+  if (action === 'return' && (typeof fields.reason !== 'string' || !fields.reason.trim()))
+    throw new Error('Enter a reason for return.');
   const body = JSON.stringify({ ...fields, version, run_id: run?.id ?? null });
   const path = root + '/periods/' + period + '/' + action;
   const bytes = new TextEncoder().encode(JSON.stringify([user.id, path, body]));
