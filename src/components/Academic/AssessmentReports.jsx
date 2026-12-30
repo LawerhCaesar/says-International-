@@ -81,7 +81,7 @@ function TerminalReports({ title }) {
   const content = report && (
     <article className="assessment-report-output">
       {report.reports.map((item, i) => (
-        <TerminalSheet key={item.student_id || i} item={item} scope={scope}
+        <TerminalSheet key={item.student_id || i} item={item} scope={scope} individual={individual}
           title={title.replace(/^Print /i, '')} />
       ))}
     </article>
@@ -105,17 +105,21 @@ function TerminalReports({ title }) {
 
 const displayMark = value => value == null || value === '' ? '—' : value;
 
-function TerminalSheet({ item, scope, title }) {
+function TerminalSheet({ item, scope, title, individual }) {
   const rows = item.rows;
   const summary = terminalSummary(item);
   const stats = [
     ['No. of subjects', summary.subject_count],
     ['Total score', summary.total_score],
-    ['Highest score', summary.highest_score],
-    ['Lowest score', summary.lowest_score],
-    ['Average score', summary.average_score],
-    ['Overall grade', overallGrade(summary)],
   ];
+  if (!individual) {
+    stats.push(
+      ['Highest score', summary.highest_score],
+      ['Lowest score', summary.lowest_score],
+      ['Average score', summary.average_score],
+      ['Overall grade', overallGrade(summary)],
+    );
+  }
   return (
     <section className="assessment-report-sheet" aria-label={title}>
       <div className="terminal-sheet-heading">
@@ -134,7 +138,7 @@ function TerminalSheet({ item, scope, title }) {
         </dl>
       </div>
       {rows.length > 0 && !scope.subject && (
-        <dl className="terminal-sheet-stats">
+        <dl className={individual ? 'terminal-sheet-stats terminal-sheet-stats--individual' : 'terminal-sheet-stats'}>
           {stats.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{displayMark(value)}</dd></div>)}
         </dl>
       )}

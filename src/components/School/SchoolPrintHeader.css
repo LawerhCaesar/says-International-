@@ -6,3 +6,27 @@
 @media print{.school-print-header{flex-direction:row!important;gap:16px!important;}.school-print-header__logo{print-color-adjust:exact;-webkit-print-color-adjust:exact;}}
 .receipt-header-inline:has(.school-print-header){justify-content:flex-start!important;}
 .receipt-school-text:has(.school-print-header){width:100%;min-width:0;}
+
+:is(.terminal-sheet-heading, .class-report-paper) > .school-print-header {
+  flex-direction: column !important;
+  align-items: center !important;
+  gap: 6px !important;
+  text-align: center !important;
+}
+:is(.terminal-sheet-heading, .class-report-paper) > .school-print-header .school-print-header__logo {
+  flex: none;
+  height: 76px !important;
+}
+:is(.terminal-sheet-heading, .class-report-paper) .school-print-header__details {
+  flex: none;
+  max-width: 100%;
+}
+:is(.terminal-sheet-heading, .class-report-paper) .school-print-header__details :is(h2, .school-contact-details) {
+  text-align: center !important;
+}
+@media print {
+  :is(.terminal-sheet-heading, .class-report-paper) > .school-print-header .school-print-header__logo {
+    width: 54px !important;
+    height: 54px !important;
+  }
+}
