@@ -1,6 +1,28 @@
 {
   "redirects": [
     {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "remaljcarewell.com"
+        }
+      ],
+      "destination": "https://www.remaljcarewell.com/",
+      "permanent": true
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "remaljcarewellinspirational.vercel.app"
+        }
+      ],
+      "destination": "https://www.remaljcarewell.com/",
+      "permanent": true
+    },
+    {
       "source": "/:path*",
       "has": [
         {
