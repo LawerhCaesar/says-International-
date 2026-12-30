@@ -565,7 +565,7 @@ export default function TeacherPortal() {
               <AttendanceControlTable />
             </div>
           )}
-          {activeNav === 'Exam Registration' && <ExamRegistration assignedClasses={assignedClasses} students={reportStudents} initialTarget={registrationTarget} />}
+          {activeNav === 'Exam Registration' && <ExamRegistration onRegistered={setScoreSheetTarget} assignedClasses={assignedClasses} students={reportStudents} initialTarget={registrationTarget} />}
           {activeNav === 'Admissions' && isClassTeacher && <AdmissionsRegister />}
           {activeNav === 'Assignments' && <StaffAssignments />}
           {activeNav === 'My Payslips' && allowPayslips && <Payroll self />}

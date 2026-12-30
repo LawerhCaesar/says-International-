@@ -163,3 +163,18 @@ test('salary confirmation requires the saved version and matching employee terms
   }
   assert.throws(() => confirmedSalary({...data,staff:[{...data.staff[0],profile:null}]}, receipt, fields), /does not match/);
 });
+
+test('only Head Admin installs policy in an editable period', async () => {
+  for (const role of ['accountant','teacher','class_teacher','subject_teacher','sub_admin','student','parent'])
+    assert.equal(permitted(role,'policy','open'),false);
+  for (const state of ['open','draft','returned']) assert.equal(permitted('head_admin','policy',state),true);
+  for (const state of ['submitted','approved','partially_paid','paid']) assert.equal(permitted('head_admin','policy',state),false);
+});
+
+test('show API detail and field errors without echoing submitted input', async () => {
+  const {payrollError} = await import('../src/services/payroll.js');
+  assert.equal(payrollError({status:409,payload:{detail:'Payroll disabled'}}),'Payroll disabled');
+  assert.equal(payrollError({status:404,payload:{detail:{message:'Missing provider'}}}),'Missing provider');
+  assert.equal(payrollError({status:422,payload:{detail:[{loc:['body','rules','paye_reference'],msg:'Required',input:'private'}]}}),
+    'rules → paye_reference — Required');
+});

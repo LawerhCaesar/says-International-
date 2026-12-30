@@ -2674,6 +2674,7 @@ export const api = {
       body: JSON.stringify({
         student_id: studentId,
         class_level: classLevel.slice(0, 50),
+        ...(examData.subClass ? { class_section: examData.subClass } : {}),
         academic_year: examData.academicYear || examData.academic_year || null,
         term: examData.term || null,
         exam_type: examType.slice(0, 100),
@@ -2712,6 +2713,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({
         class_level: classLevel.slice(0, 50),
+        ...(examData.subClass ? { class_section: examData.subClass } : {}),
         academic_year: examData.academicYear || examData.academic_year || null,
         term: examData.term || null,
         exam_type: examType.slice(0, 100),

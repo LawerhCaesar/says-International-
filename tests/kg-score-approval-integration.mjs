@@ -6,9 +6,12 @@ const subjectTeacher = process.env.TEST_SUBJECT_TEACHER === '1';
 const section = subjectTeacher ? 'A' : 'B';
 const student = { id: '11111111-1111-4111-8111-000000000001', student_id_code: 'TEST-KG2',
   full_name: 'TEST LEARNER', class_level: 'Kindergarten 2', sub_class: 'Kindergarten 2' + section };
+const secondStudent = {...student, id:'11111111-1111-4111-8111-000000000002',student_id_code:'DEMO-2',full_name:'ZED EXAMPLE'};
+const otherSection = {...student, id:'11111111-1111-4111-8111-000000000003',student_id_code:'DEMO-3',full_name:'ZOE EXAMPLE',
+  sub_class:section === 'A' ? 'Kindergarten 2B' : 'Kindergarten 2A'};
 const period = { academic_year: '2026/2027', term: 'Term 1' };
 const writes = [];
-let saved, available = false;
+let saved, available = false, visible = !subjectTeacher;
 async function session(view) {
   const page = await browser.newPage();
   page.on('pageerror', e => console.error(e.message));
@@ -16,18 +19,18 @@ async function session(view) {
     const req = route.request(), url = new URL(req.url()), path = url.pathname.split('/api/v1').pop();
     const second = url.searchParams.get('page') === '2';
     let json = [];
-    if (path === '/students') json = [student];
+    if (path === '/students') json = [student, secondStudent, otherSection];
     if (path === '/academic/settings') json = { academicYear: period.academic_year, academicTerm: period.term, classTestWeight: 50, examWeight: 50 };
     if (path === '/academic/catalog/subjects') json = [{name:'Mathematics'}, {name:'French'}];
     if (path === '/academic/teaching-assignments') json = [{user_id:'teacher-test',classes:['KG 2'],subjects:[{name:'Mathematics'}, {name:'French'}]}];
     if (path === '/class-teachers/dashboard') json = {teacher:{full_name:'Test Teacher',class_assigned:'Kindergarten 2'}};
     if (path === '/exams/register' && req.method() === 'POST') {
       const body = req.postDataJSON();
-      available = body.student_id === student.id && body.subjects.includes('Mathematics')
+      available = body.class_section === student.sub_class && body.student_id === student.id && body.subjects.includes('Mathematics')
         && body.academic_year === period.academic_year && body.term === period.term;
       json = {registration:{...body,id:'active'}};
     }
-    if (path === '/exams/registrations' && available && url.searchParams.get('academic_year') === period.academic_year
+    if (path === '/exams/registrations' && visible && available && url.searchParams.get('academic_year') === period.academic_year
       && url.searchParams.get('term') === period.term) {
       const row = { ...period, student_id:student.id, class_level:'KG 2', sub_class:section };
       json = {data:{registrations:[second
@@ -72,15 +75,31 @@ try {
   await teacher.getByLabel('Sub class level').selectOption({label:'Kindergarten 2' + section});
   await teacher.getByRole('button',{name:'Refresh registered subjects'}).waitFor();
   assert.ok(await teacher.getByRole('button',{name:'Submit exam for approval'}).isDisabled());
+  const picker = teacher.getByLabel("Student's Name", {exact:true});
+  const search = teacher.getByLabel('Search student by name or ID');
+  await picker.selectOption(secondStudent.id);
+  assert.equal(await picker.inputValue(), secondStudent.id);
+  await picker.selectOption(otherSection.id);
+  await teacher.waitForFunction(label => document.querySelector('[aria-label="Sub class level"]').value === label, otherSection.sub_class);
+  await picker.selectOption(student.id);
+  await search.fill('DEMO-2');
+  await teacher.waitForFunction(id => document.querySelector('[aria-label="Student\'s Name"]').value === id, secondStudent.id);
+  await search.fill('TEST LEARNER');
+  await search.clear();
+  await picker.selectOption(student.id);
   await teacher.getByRole('button',{name:'Exam Registration',exact:true}).click();
-  await teacher.evaluate(async ({student,period}) => {
-    const {api} = await import('/src/services/api.js');
-    await api.createExamRegistration({...period,studentUuid:student.id,classLevel:student.class_level,
-      subjects:['Mathematics'],examType:'End of Term',examCenter:'Hall A'});
-  }, {student,period});
+  await teacher.getByLabel('Exam candidate').selectOption(student.id);
+  await teacher.getByRole('button',{name:'Confirm Candidate Examination Registration'}).click();
+  if (subjectTeacher) await teacher.getByRole('alert').filter({hasText:'Do not register again'}).waitFor();
+  else await teacher.getByText(/Candidate TEST LEARNER .*registered for/).waitFor();
   assert.ok(available);
   await teacher.getByRole('button',{name:'Score Sheet [Entry]',exact:false}).click();
-  await teacher.getByLabel('Sub class level').selectOption({label:'Kindergarten 2' + section});
+  if (subjectTeacher) {
+    await teacher.getByText(/No subjects were returned for this learner/).waitFor();
+    assert.ok(await teacher.getByRole('button',{name:'Submit exam for approval'}).isDisabled());
+    visible = true;
+    await teacher.evaluate(() => window.dispatchEvent(new Event('focus')));
+  }
   await teacher.waitForFunction(() => document.querySelector('[aria-label="Subject title"]')?.value === 'Mathematics');
   assert.deepEqual(await teacher.getByLabel('Subject title').locator('option').allTextContents(), ['Mathematics']);
   for (const label of ['Arrival test','Class test 1','Class test 2','Class test 3']) await teacher.getByLabel(label,{exact:true}).fill('80');

@@ -77,6 +77,8 @@ function studentMatchesSelectedClass(student, classLevel, subClassLevel) {
   return subclassKey(classLevel, section || level) === subclassKey(classLevel, subClassLevel);
 }
 
+const learnerKey = student => String(student?.studentUuid || student?.id || student?.studentId || '');
+
 function persistStudentScores(saveScoreSheetEntry, payload) {
   if (typeof saveScoreSheetEntry !== 'function') throw new Error('Score saving is unavailable.');
   return saveScoreSheetEntry(payload);
@@ -98,7 +100,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
   const initialStudent = students[0] || { fullName: '', studentId: '' };
   const initialDetected = detectStudentClassAndSub(initialStudent);
 
-  const [selectedStudent, setSelectedStudent] = useState(initialStudent);
+  const [selectedId, setSelectedId] = useState(() => learnerKey(initialStudent));
   const [cls, setCls] = useState(canonicalSchoolClass(initialDetected.classLevel || 'Basic 1'));
   const [subClass, setSubClass] = useState(initialDetected.subClassLevel ? normalizeSubClass(initialDetected.classLevel, initialDetected.subClassLevel) : '');
   const [customSubClasses, setCustomSubClasses] = useState([]);
@@ -109,15 +111,15 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
     if (!initialTarget || appliedTarget.current === initialTarget || !students.length) return;
     appliedTarget.current = initialTarget;
     if (initialTarget.classLevel) setCls(canonicalSchoolClass(initialTarget.classLevel));
-    if (initialTarget.subClass) setSubClass(canonicalSchoolClass(initialTarget.subClass));
+    if (initialTarget.subClass) setSubClass(normalizeSubClass(initialTarget.classLevel, initialTarget.subClass));
     if (initialTarget.year) { periodTouched.current.year = true; setYear(initialTarget.year); }
     if (initialTarget.term) { periodTouched.current.term = true; setTerm(initialTarget.term); }
     if (initialTarget.subject) setSubject(initialTarget.subject);
     if (initialTarget.studentId || initialTarget.studentName) {
       const matches = students.filter(s => initialTarget.studentId
-        ? [s.studentId, s.id].filter(Boolean).some(id => String(id) === String(initialTarget.studentId))
+        ? [s.studentId, s.id, s.studentUuid].filter(Boolean).some(id => String(id) === String(initialTarget.studentId))
         : initialTarget.studentName && (s.fullName === initialTarget.studentName || s.name === initialTarget.studentName));
-      setSelectedStudent(matches.length === 1 ? matches[0] : { fullName: '', studentId: '' });
+      setSelectedId(matches.length === 1 ? learnerKey(matches[0]) : '');
     }
   }, [initialTarget, students]);
 
@@ -175,16 +177,19 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
       setSubClass(availableSubClasses.find(sc => periodStudents.some(s => studentMatchesSelectedClass(s, cls, sc))) || availableSubClasses[0] || '');
   }, [cls, subClass, JSON.stringify(levels), JSON.stringify(availableSubClasses)]);
 
+  const assignedRoster = useMemo(() => periodStudents.filter(student =>
+    !assignedClasses || assignedClasses.some(label => studentInAssignedClass(student, label))
+  ), [periodStudents, assignedClasses]);
   const filteredStudents = useMemo(() => {
     let list = studentSearch.trim()
-      ? periodStudents.filter(student => !assignedClasses || assignedClasses.some(label => studentInAssignedClass(student, label)))
-      : periodStudents.filter(student => studentMatchesSelectedClass(student, cls, subClass)
+      ? assignedRoster
+      : assignedRoster.filter(student => studentMatchesSelectedClass(student, cls, subClass)
       && (subClass || !detectStudentClassAndSub(student).subClassLevel));
     if (studentSearch.trim()) {
-      const q = studentSearch.toLowerCase();
+      const q = studentSearch.trim().toLowerCase();
       list = list.filter(s =>
         (s.fullName || s.name || '').toLowerCase().includes(q) ||
-        (s.studentId || s.id || '').toLowerCase().includes(q) ||
+        [s.studentId, learnerKey(s)].some(id => String(id || '').toLowerCase().includes(q)) ||
         (s.level || '').toLowerCase().includes(q) ||
         (s.classSection || s.subClass || '').toLowerCase().includes(q)
       );
@@ -195,39 +200,43 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
       return (a.fullName || a.name || '').localeCompare(b.fullName || b.name || '');
     });
     return list;
-  }, [periodStudents, cls, subClass, studentSearch, studentSort, assignedClasses]);
+  }, [assignedRoster, cls, subClass, studentSearch, studentSort]);
 
-  useEffect(() => {
-    const currentKey = selectedStudent?.studentId || selectedStudent?.id || '';
-    const stillVisible = filteredStudents.some((student) => (student.studentId || student.id) === currentKey);
-    if (stillVisible) {
-      const current = filteredStudents.find(student => (student.studentId || student.id) === currentKey);
-      if (current !== selectedStudent) setSelectedStudent(current);
-      return;
-    }
-    if (filteredStudents[0]) {
-      setSelectedStudent(filteredStudents[0]);
-      return;
-    }
-    if (currentKey) setSelectedStudent({ fullName: '', name: '', studentId: '' });
-  }, [filteredStudents, selectedStudent]);
-
-  useEffect(() => {
-    if (!studentSearch.trim() || !(selectedStudent?.id || selectedStudent?.studentId)) return;
-    const detected = detectStudentClassAndSub(selectedStudent);
+  // Offer the same authorized roster for browsing as for text search.
+  const visibleKeys = new Set(filteredStudents.map(learnerKey));
+  const otherStudents = assignedClasses && !studentSearch.trim()
+    ? assignedRoster.filter(student => !visibleKeys.has(learnerKey(student)))
+      .sort((a,b) => (a.fullName || '').localeCompare(b.fullName || ''))
+    : [];
+  function chooseStudent(student) {
+    if (!student) return;
+    const detected = detectStudentClassAndSub(student);
     setCls(canonicalSchoolClass(detected.classLevel));
     setSubClass(detected.subClassLevel ? normalizeSubClass(detected.classLevel, detected.subClassLevel) : '');
-  }, [studentSearch, selectedStudent]);
+    setSelectedId(learnerKey(student));
+  }
+  function studentOption(student) {
+    const placement = student.classSection || student.subClass || student.level;
+    return <option key={learnerKey(student)} value={learnerKey(student)}>
+      {student.fullName || student.name} ({student.studentId || student.id}){placement ? ' · ' + placement : ''}
+    </option>;
+  }
 
-  const studentKey = selectedStudent.id || selectedStudent.studentId;
-  const studentSelectKey = selectedStudent.studentId || selectedStudent.id;
+  // Keep the user's selection stable when the store replaces roster objects.
+  const selectedStudent = filteredStudents.find(s => learnerKey(s) === selectedId)
+    || filteredStudents[0] || { fullName: '', studentId: '' };
+  const studentKey = learnerKey(selectedStudent);
+  useEffect(() => {
+    if (!studentSearch.trim() || !studentKey) return;
+    chooseStudent(selectedStudent);
+  }, [studentSearch, studentKey]);
 
   const scope = { requireRegistration, classLevel: cls, subClass, term, year };
   const subjects = scoreSubjects(registrations.scopeStore, getAuthUser() || {}, scope, selectedStudent);
   const registered = studentKey && hasRegistration(registrations.rows, scope, selectedStudent);
   const lookupError = registrations.error || store.syncErrors?.subjectsRes || store.syncErrors?.teachingAssignmentsRes
     || (store.showingCachedData && 'Reconnect to verify subject registrations.');
-  const subject = requestedSubject ? subjects.find(name => name.toLowerCase() === requestedSubject.toLowerCase()) || '' : subjects[0] || '';
+  const subject = subjects.find(name => name.toLowerCase() === requestedSubject.toLowerCase()) || subjects[0] || '';
   const savedEntry = findScoreEntry(results || [], selectedStudent, { subject, term, year });
   const scopeKey = JSON.stringify([studentKey, subject, term, year]);
   const [publishedConflicts, setPublishedConflicts] = useState(() => new Set());
@@ -296,7 +305,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
     return {
       submitKind,
       requireRegistration,
-      studentId: selectedStudent.id || selectedStudent.studentId,
+      studentId: studentKey,
       studentName: selectedStudent.fullName || selectedStudent.name,
       classLevel: canonicalSchoolClass(cls),
       subClass: canonicalSchoolClass(subClass),
@@ -381,6 +390,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
             <select
               aria-label="Sub class level" value={subClass}
               onChange={(e) => {
+                setStudentSearch('');
                 const val = e.target.value;
                 if (val === '__ADD_NEW__') {
                   const custom = window.prompt(`Enter new custom Sub-Class for ${cls} (e.g. ${cls}A, ${cls}B):`);
@@ -416,7 +426,7 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
           <div style={{ marginBottom: 8 }}>
             <label style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>Subject title</label>
             <select aria-label="Subject title" disabled={saving || !subjects.length} value={subject} onChange={(e) => setSubject(e.target.value)} style={{ width: '100%', padding: 4, borderRadius: 4, border: '1px solid #cbd5e1' }}>
-              {!subject && <option value="">{subjects.length ? 'Select registered subject' : registrations.loading ? 'Checking registrations…' : lookupError || registered ? 'Subjects unavailable' : 'No registered subjects'}</option>}
+              {!subject && <option value="">{subjects.length ? 'Select registered subject' : registrations.loading ? 'Checking registrations…' : lookupError || registered ? 'Subjects unavailable' : 'No subjects returned'}</option>}
               {subjects.map(value => <option key={value}>{value}</option>)}
             </select>
           </div>
@@ -467,28 +477,23 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
               </div>
               <input
                 type="text"
+                aria-label="Search student by name or ID"
                 placeholder="🔍 Search name or ID..."
                 value={studentSearch}
                 onChange={(e) => setStudentSearch(e.target.value)}
                 style={{ width: '100%', padding: '3px 6px', border: '1px solid #0f3a4b', borderRadius: 4, fontSize: 11, marginBottom: 4, background: '#f8fafc' }}
               />
               <select
-                value={filteredStudents.some(student => String(student.studentId || student.id) === String(studentSelectKey)) ? studentSelectKey : ''}
-                onChange={(e) => {
-                  const s = filteredStudents.find(x => String(x.studentId || x.id) === e.target.value);
-                  if (s) setSelectedStudent(s);
-                }}
+                aria-label="Student's Name"
+                value={visibleKeys.has(studentKey) ? studentKey : ''}
+                onChange={e => chooseStudent(assignedRoster.find(student => learnerKey(student) === e.target.value))}
                 style={{ width: '100%', minWidth: 220, padding: '5px 8px', border: '1px solid #0f3a4b', borderRadius: 4, fontWeight: 800, fontSize: 12, background: '#ffffff', color: '#0f3a4b' }}
               >
-                {filteredStudents.length === 0 && <option value="">No students in {cls} · {subClass}</option>}
-                {filteredStudents.map(s => {
-                  const subTag = s.classSection || s.subClass ? ` · ${s.classSection || s.subClass}` : (s.level ? ` · ${s.level}` : '');
-                  return (
-                    <option key={s.id || s.studentId} value={s.studentId || s.id}>
-                      {s.fullName || s.name} ({s.studentId || s.id}){subTag}
-                    </option>
-                  );
-                })}
+                {!filteredStudents.length && <option value="">{studentSearch.trim() ? 'No students match your search' : 'Select a student'}</option>}
+                {filteredStudents.map(studentOption)}
+                {otherStudents.length > 0 && <optgroup label="Other assigned classes and subclasses">
+                  {otherStudents.map(studentOption)}
+                </optgroup>}
               </select>
             </div>
             <div>
@@ -504,10 +509,10 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
 
           {studentKey && !subject && !registrations.loading && !lookupError && (
             <p role="status" style={{background:'#fff7df',color:'#78420c',padding:12,marginBottom:12}}>
-              <strong>Draft only.</strong> You can enter marks now. {subjects.length
-                ? 'Select a registered subject'
-                : registered ? 'Ask the admin to check the active subject list and your teaching assignment' : 'Register a subject for this learner and period'} before saving or submitting.
-              Draft marks are lost on refresh or sign-out.
+              <strong>Draft only.</strong> {registered
+                ? 'Ask the Head Admin to check the subject catalogue and your teaching assignment.'
+                : 'No subjects were returned for this learner and term. If already registered, ask the Head Admin to verify term enrolment, subclass and teacher assignments.'}
+              {' '}Draft marks are lost on refresh or sign-out.
             </p>
           )}
           {draft && subject && !published && !savedEntry && !edited && (
@@ -689,9 +694,9 @@ export default function ScoreSheetEntryForm({ setM, students: propStudents, onVi
             <button
               type="button"
               onClick={() => {
-                const idx = filteredStudents.findIndex(s => String(s.id || s.studentId) === String(studentKey));
+                const idx = filteredStudents.findIndex(s => learnerKey(s) === studentKey);
                 if (idx >= 0 && idx < filteredStudents.length - 1) {
-                  setSelectedStudent(filteredStudents[idx + 1]);
+                  chooseStudent(filteredStudents[idx + 1]);
                 }
               }}
               style={{ padding: '10px 24px', background: '#e2e8f0', border: '1px solid #94a3b8', borderRadius: 4, fontWeight: 900, fontSize: 13, cursor: 'pointer' }}

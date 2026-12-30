@@ -30,6 +30,12 @@ import { formatDetailedClass } from '../../data/classStructure';
 
 
 
+function rosterSection(student) {
+  const placement = reportClass(student.level || student.classLevel);
+  const section = student.classSection || student.subClass || student.section || placement.section;
+  return /^[a-z]$/i.test(section) ? placement.level + section.toUpperCase() : section || '';
+}
+
 const EXAM_TYPES = [
   'End-of-Term Final Examination',
   'Mid-Term Mock Assessment',
@@ -47,7 +53,7 @@ const EXAM_CENTERS = [
   'Junior High Pavilion'
 ];
 
-export default function RegisterForExamsForm({ setM, students: propStudents, assignedClasses, initialTarget }) {
+export default function RegisterForExamsForm({ setM, students: propStudents, assignedClasses, initialTarget, onRegistered }) {
   const {
     academicSettings,
     onboardedStudents,
@@ -80,7 +86,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
   const [bulkTermChoice, setBulkTerm] = useState(initialTarget?.term || '');
   const bulkTerm = bulkTermChoice || academicSettings?.academicTerm || '';
   const registrations = usePeriodRegistrations({ academicSettings, examRegistrations, syncErrors },
-    activeTab === 'bulk' ? bulkYear : indivYear, activeTab === 'bulk' ? bulkTerm : indivTerm);
+    activeTab === 'bulk' ? bulkYear : indivYear, activeTab === 'bulk' ? bulkTerm : indivTerm, true, { fresh: true });
   const currentRegistrations = registrations.rows;
   const [indivExamType, setIndivExamType] = useState(EXAM_TYPES[0]);
   const [indivCenter, setIndivCenter] = useState(EXAM_CENTERS[0]);
@@ -160,6 +166,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
 
   // Success Notice
   const [notice, setNotice] = useState('');
+  const [registrationError, setRegistrationError] = useState('');
 
   // Auto-generate index number when student is picked
   const handleStudentPick = (stuId) => {
@@ -229,6 +236,8 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
 
   // Submit Individual Registration
   const handleIndividualSubmit = async (e) => {
+    setRegistrationError('');
+    setNotice('');
     if (e) e.preventDefault();
     if (!selectedStudentId) {
       alert('Please select a student to register.');
@@ -248,8 +257,8 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
       studentUuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(stu.id) ? stu.id : (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(stu.studentId) ? stu.studentId : ''),
       studentId: stu.studentId || stu.id,
       studentName: stu.fullName,
-      classLevel: stu.level || 'General',
-      subClass: stu.classSection || stu.subClass || stu.section || (stu.level ? formatDetailedClass(stu.level, stu.classSection) : '') || '',
+      classLevel: reportClass(stu.level || stu.classLevel).level,
+      subClass: rosterSection(stu),
       gender: stu.gender || stu.sex || '',
       academicYear: indivYear,
       term: indivTerm,
@@ -261,13 +270,16 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
     };
 
     try {
-      if (registerIndividualExam) await registerIndividualExam(regData);
+      const saved = await registerIndividualExam(regData);
+      onRegistered?.({ studentId: saved.studentId, classLevel: regData.classLevel,
+        subClass: saved.subClass || regData.subClass, year: indivYear, term: indivTerm });
+      setNotice(`Candidate ${stu.fullName} (${saved.indexNumber || regData.indexNumber}) registered for ${indivExamType}.`);
     } catch (err) {
-      setNotice(err?.message || 'The database did not save this exam registration.');
+      setRegistrationError(err?.message || 'The database did not save this exam registration.');
       return;
     }
 
-    setNotice(`Candidate ${stu.fullName} (${regData.indexNumber}) was registered in the database for ${indivExamType}.`);
+
     setTimeout(() => setNotice(''), 6000);
     setSelectedStudentId('');
     setIndivNotes('');
@@ -279,6 +291,8 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
 
   // Submit Bulk Class Registration
   const handleBulkSubmit = async (e) => {
+    setRegistrationError('');
+    setNotice('');
     if (e) e.preventDefault();
     if (classStudents.length === 0) {
       alert(`No enrolled students found in class ${bulkClass}.`);
@@ -300,31 +314,33 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
         studentUuid,
         studentId: stu.studentId || stu.id,
         studentName: stu.fullName,
-        subClass: stu.classSection || stu.subClass || stu.section || (stu.level ? formatDetailedClass(stu.level, stu.classSection) : '') || '',
+        subClass: rosterSection(stu),
         gender: stu.gender || stu.sex || '',
         indexNumber: `${bulkPrefix}${cleanLevel}-${numStr}`
       };
     });
 
     try {
-      if (registerClassExams) {
-        await registerClassExams({
+      await registerClassExams({
           classLevel: bulkClass,
+          subClass: bulkSection !== 'All' ? bulkSection : studentsToRegister.every(s => s.subClass === studentsToRegister[0]?.subClass)
+            ? studentsToRegister[0]?.subClass : '',
           academicYear: bulkYear,
           term: bulkTerm,
           examType: bulkExamType,
           examCenter: bulkCenter,
           subjects: bulkSubjects,
           students: studentsToRegister
-        });
-      }
+      });
     } catch (err) {
-      setNotice(err?.message || 'The database did not save this class exam registration.');
+      setRegistrationError(err?.message || 'The database did not save this class exam registration.');
       return;
     }
 
     setNotice(`Registered ${studentsToRegister.length} candidates in ${bulkClass} in the database.`);
     setTimeout(() => setNotice(''), 6000);
+    setIndivYear(bulkYear);
+    setIndivTerm(bulkTerm);
     setActiveTab('roster');
   };
 
@@ -379,7 +395,9 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
         </div>
       </div>
 
-      {/* Success Notice Banner */}
+      {registrationError && <p role="alert">{registrationError}</p>}
+      {registrations.error && <p role="alert">{registrations.error}</p>}
+      {registrations.loading && <p role="status">Checking registered subjects…</p>}
       {notice && (
         <div style={{ background: '#064e3b', border: '1px solid #10b981', color: '#a7f3d0', padding: '12px 18px', borderRadius: 10, marginBottom: 20, display: 'flex', alignItems: 'center', gap: 10, fontWeight: 700, fontSize: 13 }}>
           <CheckCircle2 size={18} />
@@ -592,6 +610,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
 
             {/* Dropdown select */}
             <select
+              aria-label="Exam candidate"
               value={selectedStudentId}
               onChange={(e) => handleStudentPick(e.target.value)}
               style={{ width: '100%', padding: '12px', background: '#1e293b', border: '1px solid #0284c7', borderRadius: 8, color: '#fff', fontSize: 14, fontWeight: 700 }}

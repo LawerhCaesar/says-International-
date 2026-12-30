@@ -16,7 +16,7 @@ import { validateAcademicSettings } from '../lib/assessmentRules.js';
 import { proficiencyRemark, displayGrade, configureGradingBands } from '../lib/schoolGrading.js';
 import { approvedResults } from '../lib/approvedResults.js';
 import React, { createContext, useContext, useEffect, useMemo, useState, useCallback, useRef } from 'react';
-import { api, extractStudentList, extractExamRegistrations, mapExamRegistration, getUserFullName, hasLiveDatabaseSession, getAuthToken, getAuthUser, mapScoreSheetEntry } from '../services/api';
+import { api, extractStudentList, extractExamRegistrations, getUserFullName, hasLiveDatabaseSession, getAuthToken, getAuthUser, mapScoreSheetEntry } from '../services/api';
 import { registerCustomSubClass, getCustomSubClassMap } from './classStructure';
 import { pvNosMatch, isApprovedItem, normalizePvItemStatus, payableAmount, resolveFee, stripCredentials, portalForRole } from '../lib/recordRules.js';
 export { pvNosMatch } from '../lib/recordRules.js';
@@ -2444,6 +2444,31 @@ export function PortalDataProvider({ children, enabled = false }) {
     }));
   };
 
+  // A successful registration write does not guarantee this teacher can read it.
+  async function verifyRegistrationSave(input, saved, expected) {
+    const created = extractExamRegistrations(Array.isArray(saved) ? saved : saved?.registrations || saved?.data?.registrations || [saved]);
+    const teacher = portalForRole(getAuthUser()?.role) === 'teacher';
+    const period = { academic_year: input.academicYear, term: input.term };
+    let rows;
+    try {
+      rows = extractExamRegistrations(await api.getExamRegistrations(teacher ? period : undefined));
+    } catch {
+      throw new Error('Registration was accepted but the roster could not be verified. Refresh the roster before registering again.');
+    }
+    mutationEpochRef.current += 1;
+    setData(current => {
+      const otherPeriods = teacher ? current.examRegistrations.filter(row =>
+        row.academicYear !== input.academicYear || row.term !== input.term) : [];
+      return { ...current, examRegistrations: [...rows, ...otherPeriods] };
+    });
+    const confirmed = created.map(item => rows.find(row => row.id === item.id && row.studentId === item.studentId
+      && row.academicYear === input.academicYear && row.term === input.term
+      && row.subjects.some(name => input.subjects.includes(name))));
+    if (confirmed.length !== expected || confirmed.some(row => !row))
+      throw new Error('Registration was accepted but the server did not return all candidates with visible subjects. Do not register again. Ask the Head Admin to verify term enrolment, subclass and teacher assignments.');
+    return confirmed;
+  }
+
   const value = useMemo(() => ({
     ...data,
     syncDirectoryUser: (user) => {
@@ -3453,7 +3478,7 @@ export function PortalDataProvider({ children, enabled = false }) {
     saveScoreSheetEntry: async (entry) => {
       requireLiveDatabase('Saving this score sheet');
       if (!entry.studentId) throw new Error('Select a student before saving scores.');
-      const rosterStudent = (dataRef.current.onboardedStudents || []).find(student => [student.id, student.studentId].some(id => id && String(id) === String(entry.studentId)));
+      const rosterStudent = (dataRef.current.onboardedStudents || []).find(student => [student.id, student.studentUuid, student.studentId].some(id => id && String(id) === String(entry.studentId)));
       const studentId = rosterStudent?.studentUuid || rosterStudent?.id || entry.studentId;
       entry = { ...entry, studentId, studentCode: rosterStudent?.studentId !== studentId ? rosterStudent?.studentId : undefined };
       const entryKey = scoreSheetEntryKey(entry);
@@ -3891,42 +3916,13 @@ export function PortalDataProvider({ children, enabled = false }) {
       });
     },
     // Examination Candidate Registration Methods
-    registerIndividualExam: async (regData) => {
+    registerIndividualExam: async regData => {
       const saved = await api.createExamRegistration(regData);
-      const mapped = mapExamRegistration(saved, regData);
-      if (!mapped) throw new Error('The database did not save this exam registration.');
-      setData((current) => {
-        const existing = (current.examRegistrations || []).filter((item) => item.id !== mapped.id && item.studentId !== mapped.studentId);
-        return { ...current, examRegistrations: [mapped, ...existing] };
-      });
-      return mapped;
+      return (await verifyRegistrationSave(regData, saved, 1))[0];
     },
-
-    registerClassExams: async (classRegData) => {
+    registerClassExams: async classRegData => {
       const saved = await api.createBulkExamRegistration(classRegData);
-      const fromApi = extractExamRegistrations(saved);
-      const students = classRegData.students || [];
-      const mapped = fromApi.length ? fromApi : students.map((student) => mapExamRegistration({
-        student_id: student.studentUuid || student.id || student.studentId,
-        student_name: student.studentName,
-        class_level: classRegData.classLevel,
-        academic_year: classRegData.academicYear,
-        term: classRegData.term,
-        exam_type: classRegData.examType,
-        exam_center: classRegData.examCenter,
-        subjects: classRegData.subjects,
-        index_number: student.indexNumber,
-      }, student)).filter(Boolean);
-      if (!mapped.length) throw new Error('The database did not save this class exam registration.');
-      setData((current) => {
-        const existing = current.examRegistrations || [];
-        const keys = new Set(mapped.map((item) => item.studentId || item.id));
-        return {
-          ...current,
-          examRegistrations: [...mapped, ...existing.filter((item) => !keys.has(item.studentId || item.id))],
-        };
-      });
-      return mapped;
+      return verifyRegistrationSave(classRegData, saved, classRegData.students.length);
     },
     cancelExamRegistration: async (regId) => {
       const id = String(regId || '').trim();

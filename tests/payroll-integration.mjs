@@ -165,7 +165,8 @@ try {
   await page.getByLabel(/I reviewed/).check();
   await page.locator('.pr-workspace').screenshot({ path: output + '/payroll-review.png' });
   await click('Approve payroll');
-  await text('Payroll changed. Review the refreshed records before retrying.');
+  await text('Policy changed');
+  await text('Review the refreshed payroll records before retrying.');
   assert.equal(requests.at(-1).split('/').pop(),workspace.period);
   await page.getByLabel(/I reviewed/).check();
   await click('Approve payroll');
@@ -220,7 +221,7 @@ try {
   await page.setViewportSize({ width: 1350, height: 930 });
   fail = true;
   await click('Refresh payroll');
-  await text('Your account cannot access this payroll operation.');
+  await text('Denied');
   assert.equal(await page.locator('.pr-summary').count(), 0);
   fail = false;
   const before = requests.length;

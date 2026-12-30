@@ -16,14 +16,26 @@ export function usePeriodRegistrations(store, year, term, explicit = true, { fre
   useEffect(() => {
     if (!key) return;
     let active = true;
-    setResponse(null);
-    api.getExamRegistrations({ academic_year: year, term }).then(data => {
-      if (active) setResponse({ key, rows: extractExamRegistrations(data) });
-    }).catch(error => {
-      if (active) setResponse({ key, rows: empty, error: error.payload?.detail?.message || error.message });
-    });
-    return () => { active = false; };
-  }, [key, year, term, revision]);
+    let pending = false;
+    const load = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const data = await api.getExamRegistrations({ academic_year: year, term });
+        if (active) setResponse({ key, rows: extractExamRegistrations(data) });
+      } catch (error) {
+        if (active) setResponse({ key, rows: empty, error: error.payload?.detail?.message || error.message });
+      } finally {
+        pending = false;
+      }
+    };
+    load();
+    if (fresh) window.addEventListener('focus', load);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', load);
+    };
+  }, [key, year, term, revision, fresh]);
   const retry = () => {
     if (key) setAttempt(n => n + 1);
     store.refreshBackendData?.();

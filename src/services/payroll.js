@@ -5,6 +5,7 @@ export const canReadOwnSlip = role => ['teacher', 'class_teacher', 'subject_teac
 export const states = ['draft', 'submitted', 'returned', 'approved', 'partially_paid', 'paid'];
 export const released = ['approved', 'partially_paid', 'paid'];
 export const actions = {
+  policy: ['open', 'draft', 'returned'],
   prepare: ['open', 'draft', 'returned'],
   submit: ['draft'],
   approve: ['submitted'],
@@ -14,7 +15,7 @@ export const actions = {
 export function permitted(role, action, status) {
   return (
     ['accountant', 'head_admin'].includes(role) &&
-    (!['approve', 'return'].includes(action) || role === 'head_admin') &&
+    (!['approve', 'return', 'policy'].includes(action) || role === 'head_admin') &&
     (actions[action]?.includes(status) ||
       (action === 'profile' && ['open', 'draft', 'returned'].includes(status)))
   );
@@ -130,6 +131,44 @@ export function validateWorkspace(data, period) {
   return data;
 }
 const root = '/payroll';
+
+export function payrollError(error) {
+  if (error.status === 401) return 'Sign in again to access payroll.';
+  const detail = error.payload?.detail ?? error.payload?.message;
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (typeof detail?.message === 'string') return detail.message;
+  if (Array.isArray(detail) && detail.length) {
+    return detail.map(item => {
+      const path = (item?.loc || []).filter(key => key !== 'body').join(' → ');
+      return [path, item?.msg || 'Invalid value'].filter(Boolean).join(' — ');
+    }).join(' • ');
+  }
+  return error.message || 'The payroll request could not be confirmed.';
+}
+
+export async function policyChoices(period) {
+  const actor = getAuthUser();
+  if (!actor?.id || actor.role !== 'head_admin') throw new Error('Head Admin access required.');
+  const [accounts, settings, providers] = await Promise.all(
+    ['/finance/accounting/accounts', '/finance/accounting/tax-settings', '/finance/service-providers']
+      .map(path => request(path)),
+  );
+  const current = getAuthUser();
+  ensure(current?.id === actor.id && current.role === actor.role);
+  ensure(!accounts.next_cursor && !settings.next_cursor);
+  list(accounts.items, 'id');
+  list(settings.items, 'id');
+  list(providers, 'id');
+  const [year, month] = period.split('-').map(Number);
+  const last = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  return {
+    accounts: accounts.items.filter(a => a.status === 'active'),
+    rates: settings.items.filter(r => r.status === 'active' && r.effective_from <= period + '-01' &&
+      (!r.effective_to || r.effective_to >= last)),
+    providers: providers.filter(p => p.is_active === true).map(({ id, name }) => ({id, name})),
+  };
+}
+
 export async function readPayroll(period, view) {
   const self = view === 'self',
     annual = view === 'annual';
@@ -191,19 +230,20 @@ export async function writePayroll(workspace, action, fields = {}) {
   if (action === 'return' && (typeof fields.reason !== 'string' || !fields.reason.trim()))
     throw new Error('Enter a reason for return.');
   const body = JSON.stringify({ ...fields, version, run_id: run?.id ?? null });
-  const path = root + '/periods/' + period + '/' + action;
+  const policy = action === 'policy';
+  const path = policy ? root + '/policies/' + period : root + '/periods/' + period + '/' + action;
   const bytes = new TextEncoder().encode(JSON.stringify([user.id, path, body]));
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   const key = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
   if (user.id !== getAuthUser()?.id || user.role !== getAuthUser()?.role)
     throw new Error('Account changed. Refresh payroll.');
   const response = await request(path, {
-    method: 'POST',
+    method: policy ? 'PUT' : 'POST',
     headers: { 'Idempotency-Key': 'payroll-' + key },
     body,
   });
   ensure(
-    response.action === action &&
+    response.action === action && (!policy || id(response.policy_id)) &&
       response.period === period &&
       id(response.version) &&
       response.version !== version,

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Settings,
   Printer,
   RefreshCw,
   Wallet,
@@ -22,6 +23,7 @@ import {
 import { requiresPayrollReturn } from '../../services/payrollRosterReview.mjs';
 import { getAuthUser, getAuthToken } from '../../services/api';
 import {
+  payrollError as formatError,
   canReadOwnSlip,
   confirmedSalary,
   money,
@@ -33,10 +35,12 @@ import {
   writePayroll,
 } from '../../services/payroll';
 import SchoolPrintHeader from '../School/SchoolPrintHeader';
+import PayrollPolicy from './PayrollPolicy';
 import './Payroll.css';
 
 const tabs = {
   overview: 'Overview',
+  policy: 'Policy setup',
   setup: 'Salary setup',
   run: 'Prepare & review',
   approval: 'Approval',
@@ -48,6 +52,7 @@ const tabs = {
 };
 const icons = {
   overview: LayoutGrid,
+  policy: Settings,
   setup: Users,
   run: FileCheck2,
   approval: CircleCheck,
@@ -71,16 +76,6 @@ const today = () => new Date().toISOString().slice(0, 10);
 const monthTitle = (period) =>
   new Date(period + '-01T12:00:00Z').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 const showItems = (items) => items.map((i) => i.label + ' ' + money(i.amount)).join(' · ') || '—';
-const formatError = (e) =>
-  e.status === 401 ? 'Sign in again to access payroll.'
-    : e.status === 404
-    ? 'Payroll service unavailable. Check the backend deployment.'
-    : e.status === 403
-      ? 'Your account cannot access this payroll operation.'
-      : e.status === 409
-        ? 'Payroll changed or is locked. Refresh to check the latest records.'
-        : e.message;
-
 function Printable({ children }) {
   return (
     <>
@@ -604,6 +599,10 @@ function Panel({ data, view, period, role, save, navigate, reviewRequired }) {
     ) : (
       <p>No changes recorded this month.</p>
     );
+  if (view === 'policy') {
+    if (!can('policy')) return <p>Policy setup requires a Head Admin and an open, draft or returned month.</p>;
+    return <PayrollPolicy period={period} staff={staff} save={save} />;
+  }
   if (view === 'setup') {
     const person = eligible.find((s) => s.staff_id === employee);
     if (!eligible.length) return <p>No eligible staff for this period. Check the staff directory.</p>;
@@ -739,7 +738,8 @@ export default function Payroll({ self = false, initial = 'overview' }) {
 const months = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'));
 
 function Workspace({ role, self, initial }) {
-  const [view, setView] = useState(self ? 'self' : initial),
+  const sections = Object.entries(tabs).filter(([key]) => key !== 'policy' || role === 'head_admin');
+  const [view, setView] = useState(self ? 'self' : initial === 'policy' && role !== 'head_admin' ? 'overview' : initial),
     [period, setPeriod] = useState(today().slice(0, 7));
   const [data, setData] = useState(null),
     [error, setError] = useState(''),
@@ -749,7 +749,7 @@ function Workspace({ role, self, initial }) {
   const lock = useRef(false);
   const feedback = useRef(null);
   useEffect(() => {
-    if (view === 'setup' && !busy && (notice || error))
+    if (!busy && (error || notice))
       feedback.current?.scrollIntoView({ block: 'center' });
   }, [view, busy, notice, error, data]);
   const [year, month] = period.split('-');
@@ -780,7 +780,7 @@ function Workspace({ role, self, initial }) {
         .catch((e) => {
           if (current) {
             setData(null);
-            setError(formatError(e));
+            setError(previous => previous ? previous + ' Refresh failed. ' + formatError(e) : formatError(e));
           }
         });
     } else setError('Select a valid month.');
@@ -813,16 +813,22 @@ function Workspace({ role, self, initial }) {
         setNotice(`Salary terms saved for ${employee.name} from ${monthTitle(period)}.`);
         return;
       }
-      const next = { submit: 'approval', approve: 'payment', return: 'run' }[action];
+      const next = { policy: 'setup', submit: 'approval', approve: 'payment', return: 'run' }[action];
       if (next) setView(next);
-      setNotice('Changes saved.');
+      setNotice(action === 'policy' ? `Payroll policy enabled from ${monthTitle(period)}. You can now set up salaries.` : 'Changes saved.');
       setRefresh((n) => n + 1);
     } catch (e) {
-      setData(null);
       if (e.status === 409) {
-        setNotice('Payroll changed. Review the refreshed records before retrying.');
+        setData(null);
+        setError(formatError(e));
+        setNotice('Review the refreshed payroll records before retrying.');
         setRefresh(n => n + 1);
-      } else setError(formatError(e) + ' Change unconfirmed. Refresh and check history before retrying.');
+      } else if ([400, 422].includes(e.status)) {
+        setError(formatError(e));
+      } else {
+        setData(null);
+        setError(formatError(e) + ' Change unconfirmed. Refresh and check history before retrying.');
+      }
     } finally {
       lock.current = false;
       setBusy(false);
@@ -885,14 +891,14 @@ function Workspace({ role, self, initial }) {
             disabled={busy}
             onChange={(e) => navigate(e.target.value)}
           >
-            {Object.entries(tabs).map(([v, label]) => (
+            {sections.map(([v, label]) => (
               <option key={v} value={v}>
                 {label}
               </option>
             ))}
           </select>
           <nav aria-label="Payroll">
-            {Object.entries(tabs).map(([v, label]) => {
+            {sections.map(([v, label]) => {
               const Icon = icons[v];
               return (
                 <button key={v} disabled={busy} aria-pressed={view === v} onClick={() => navigate(v)}>
@@ -912,6 +918,9 @@ function Workspace({ role, self, initial }) {
             <div>
               <strong>{data ? 'Check your entry' : 'Payroll unavailable'}</strong>
               <p>{error}</p>
+              {notice && data && <p>{notice}</p>}
+              {role === 'head_admin' && view === 'setup' && /payroll is not enabled/i.test(error) &&
+                <button type="button" onClick={() => navigate('policy')}>Open policy setup</button>}
             </div>
             {!data && <button onClick={reset}>Try again</button>}
           </div>
