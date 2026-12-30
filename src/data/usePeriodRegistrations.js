@@ -10,7 +10,7 @@ export function usePeriodRegistrations(store, year, term, explicit = true, { fre
   const current = year === (settings.academicYear || settings.academic_year)
     && term === (settings.academicTerm || settings.academic_term);
   const [attempt, setAttempt] = useState(0);
-  const key = teacher && (fresh || (explicit && !current)) && year && term ? JSON.stringify([user.id, year, term, attempt]) : '';
+  const key = (teacher || (fresh && portalForRole(user?.role) === 'admin')) && (fresh || (explicit && !current)) && year && term ? JSON.stringify([user.id, year, term, attempt]) : '';
   const revision = key ? JSON.stringify(store.examRegistrations?.map(row => [row.id, row.status, row.subjects])) : '';
   const [response, setResponse] = useState(null);
   useEffect(() => {

@@ -1,3 +1,5 @@
+import TermEnrolmentVerification from '../components/Academic/TermEnrolmentVerification';
+import { canReviewEnrolments } from '../lib/enrolmentReview';
 import { canApproveScore } from '../lib/scoreScope';
 import Payroll from '../components/Payroll/Payroll';
 import TeacherSubjectAssignment from '../components/Academic/TeacherSubjectAssignment';
@@ -165,6 +167,8 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
     applicationsTotal = null,
   } = usePortalData();
 
+  const [reviewOpen,setReviewOpen] = useState(false);
+  const [registerScope,setRegisterScope] = useState({academic_year:'',term:'',class_level:'',sub_class:''});
   const [scoreSearch, setScoreSearch] = useState('');
   const [scoreOrder, setScoreOrder] = useState('asc');
   const [scoreTarget, setScoreTarget] = useState(null);
@@ -173,6 +177,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
   });
 
   const setActiveNav = (nav) => {
+    setReviewOpen(false);
     setActiveNavState(nav);
     try {
       localStorage.setItem('says_admin_active_nav', nav);
@@ -218,6 +223,17 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
   const [viewingTranscriptStudent, setViewingTranscriptStudent] = useState(null);
   // App supplies this only after verifying the current server session.
   const adminRole = ['head_admin', 'sub_admin'].includes(initialAdminRole) ? initialAdminRole : null;
+
+  const canVerify = initialAdminRole !== 'sub_admin' && canReviewEnrolments(getAuthUser());
+  const openVerification = (scope) => {
+    if (scope?.academic_year) setRegisterScope(scope);
+    setActiveNav('Academics');
+    setReviewOpen(true);
+  };
+  const reviewProps = {
+    settings:academicSettings, scope:registerScope, setScope:setRegisterScope,
+    refreshStore:refreshBackendData, onExams:()=>setActiveNav('Register for Exams'),
+  };
 
   useEffect(() => {
     if (adminRole === 'head_admin' && SUB_ADMIN_PV_NAV.includes(activeNav)) {
@@ -1326,6 +1342,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                 <p className="page-header__subtitle">Manage student onboarding, official 4-page application forms, and institutional roster.</p>
               </div>
 
+              {canVerify && <TermEnrolmentVerification {...reviewProps} onOpen={()=>openVerification()}/>}
               {/* Stats */}
               <div className="stats-grid">
                 {STATS.map((s) => (
@@ -2511,7 +2528,9 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
           )}
 
           {/* ── ACADEMICS & PROGRESSIVE EVALUATIONS VIEW ── */}
-          {activeNav === 'Academics' && (
+          {activeNav === 'Academics' && reviewOpen && canVerify &&
+            <TermEnrolmentVerification {...reviewProps} onBack={()=>setReviewOpen(false)}/>}
+          {activeNav === 'Academics' && (!reviewOpen || !canVerify) && (
             <div className="animate-fade-up">
               {/* Page Header */}
               <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
@@ -2527,6 +2546,7 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
                   </p>
                 </div>
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  {canVerify && <button className="academic-button" onClick={()=>openVerification()}>Term Enrolment Verification</button>}
                   <button
                     type="button"
                     onClick={() => setAcademicSimsModal('Score Sheet [Entry]')}
@@ -2741,7 +2761,9 @@ export default function AdminPortal({ onSignOut, initialAdminRole }) {
           {/* ── REGISTER FOR EXAMS VIEW ── */}
           {activeNav === 'Register for Exams' && (
             <div className="animate-fade-up">
-              <RegisterForExamsForm propStudents={onboardedStudents || []} />
+              <RegisterForExamsForm students={onboardedStudents || []} onVerification={canVerify?openVerification:undefined}
+                initialTarget={canVerify && registerScope.sub_class ? {year:registerScope.academic_year,term:registerScope.term,
+                  classLevel:registerScope.class_level,subClass:registerScope.sub_class} : undefined} />
             </div>
           )}
 

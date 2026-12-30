@@ -53,7 +53,7 @@ const EXAM_CENTERS = [
   'Junior High Pavilion'
 ];
 
-export default function RegisterForExamsForm({ setM, students: propStudents, assignedClasses, initialTarget, onRegistered }) {
+export default function RegisterForExamsForm({ setM, students: propStudents, assignedClasses, initialTarget, onRegistered, onVerification }) {
   const {
     academicSettings,
     onboardedStudents,
@@ -369,6 +369,13 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
 
   return (
     <div style={{ background: '#0f172a', borderRadius: 14, color: '#f8fafc', padding: 22, border: '1px solid #334155' }}>
+      {onVerification && <button type="button" className="academic-button" style={{marginBottom:14}} onClick={()=>{
+        const bulk=activeTab==='bulk';
+        const level=bulk?bulkClass:indivClassFilter;
+        const section=bulk?bulkSection:indivSubClassFilter;
+        onVerification({academic_year:bulk?bulkYear:indivYear,term:bulk?bulkTerm:indivTerm,
+          class_level:level==='All'?'':level,sub_class:section==='All'?'':section});
+      }}>Term Enrolment Verification</button>}
       {/* Top Banner Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 14, borderBottom: '2px solid #334155', paddingBottom: 16, marginBottom: 20 }}>
         <div>
@@ -461,6 +468,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
                 onChange={(e) => setIndivYear(e.target.value)}
                 style={{ width: '100%', padding: '10px 12px', background: '#0f172a', border: '1px solid #475569', borderRadius: 8, color: '#fff', fontSize: 13 }}
               >
+                {indivYear && !['2023/2024', '2024/2025', '2025/2026', '2026/2027', '2027/2028', '2028/2029', '2029/2030'].includes(indivYear) && <option>{indivYear}</option>}
                 <option value="2023/2024">2023/2024 Academic Session</option>
                 <option value="2024/2025">2024/2025 Academic Session</option>
                 <option value="2025/2026">2025/2026 Academic Session</option>
@@ -480,6 +488,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
                 onChange={(e) => setIndivTerm(e.target.value)}
                 style={{ width: '100%', padding: '10px 12px', background: '#0f172a', border: '1px solid #475569', borderRadius: 8, color: '#fff', fontSize: 13 }}
               >
+                {indivTerm && !['Term 1', 'Term 2', 'Term 3'].includes(indivTerm) && <option>{indivTerm}</option>}
                 <option value="Term 1">Term 1 Examinations</option>
                 <option value="Term 2">Term 2 Examinations</option>
                 <option value="Term 3">Term 3 Examinations</option>
@@ -793,6 +802,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
                 onChange={(e) => setBulkYear(e.target.value)}
                 style={{ width: '100%', padding: '10px 12px', background: '#0f172a', border: '1px solid #475569', borderRadius: 8, color: '#fff', fontSize: 13 }}
               >
+                {bulkYear && !['2023/2024', '2024/2025', '2025/2026', '2026/2027', '2027/2028', '2028/2029', '2029/2030'].includes(bulkYear) && <option>{bulkYear}</option>}
                 <option value="2023/2024">2023/2024 Academic Session</option>
                 <option value="2024/2025">2024/2025 Academic Session</option>
                 <option value="2025/2026">2025/2026 Academic Session</option>
@@ -812,6 +822,7 @@ export default function RegisterForExamsForm({ setM, students: propStudents, ass
                 onChange={(e) => setBulkTerm(e.target.value)}
                 style={{ width: '100%', padding: '10px 12px', background: '#0f172a', border: '1px solid #475569', borderRadius: 8, color: '#fff', fontSize: 13 }}
               >
+                {bulkTerm && !['Term 1', 'Term 2', 'Term 3'].includes(bulkTerm) && <option>{bulkTerm}</option>}
                 <option value="Term 1">Term 1 Examinations</option>
                 <option value="Term 2">Term 2 Examinations</option>
                 <option value="Term 3">Term 3 Examinations</option>

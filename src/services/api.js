@@ -863,6 +863,20 @@ export const api = {
   getAssessmentReport: (scope) => request(`/academic/assessment-reports?${new URLSearchParams(
     Object.entries(scope).filter(([, value]) => value != null && String(value).trim() !== '')
   )}`),
+  getReportSetup: () => request('/academic/report-setup'),
+  getEnrolmentReview: scope => request('/academic/report-setup/enrollments?' + new URLSearchParams(scope)),
+  verifyEnrolments: (payload, key) => request('/academic/report-setup/enrollments/bulk', {
+    method: 'PUT', headers: { 'Idempotency-Key': key }, body: JSON.stringify(payload),
+  }),
+  verifyEnrolment: (id, payload) => request('/academic/report-setup/enrollments/' + encodeURIComponent(id), {
+    method: 'PUT', body: JSON.stringify(payload),
+  }),
+  setFormAssignments: (id, payload) => request('/academic/report-setup/form-assignments/' + encodeURIComponent(id), {
+    method: 'PUT', body: JSON.stringify(payload),
+  }),
+  setStaffAllocations: (id, teaching_assignments) => request('/staff/' + encodeURIComponent(id), {
+    method: 'PATCH', body: JSON.stringify({ teaching_assignments }),
+  }),
   getTerminalReportRemarks: async () => extractReportRemarks(await request('/academic/report-setup')),
   saveTerminalReportRemark: (studentId,payload) => request(`/academic/terminal-report-remarks/${encodeURIComponent(studentId)}`,{method:'PUT',body:JSON.stringify(payload)}),
   approveTerminalReportRemark: (remarkId,payload) => request(`/academic/terminal-report-remarks/${encodeURIComponent(remarkId)}/approve`,{method:'POST',body:JSON.stringify(payload)}),

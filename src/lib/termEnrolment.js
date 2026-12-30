@@ -36,8 +36,7 @@ export async function ensureTermEnrolment(api, input, confirmed) {
       section(classLevel, row.class_section) !== section(classLevel, classSection) ||
       !['active','enrolled'].includes(key(row.status)))
     throw new Error('The database did not confirm a matching active enrolment. Check the class and subclass.');
-  // Older semester reads omit these links. New atomic onboarding must attest verification.
-  if ((confirmed && row.report_scope_verified !== true) || row.report_scope_verified === false ||
+  if (row.report_scope_verified !== true ||
       ['period_id','class_catalog_id','subclass_catalog_id'].some(field => field in row && !row[field]))
     throw new Error('Teacher access is unverified. Ask the Head Admin to check the report period and class links.');
   return row;

@@ -1,0 +1,27 @@
+.term-review {color:#202a42;background:white;border:1px solid #e2e7ef;border-radius:14px;padding:clamp(14px,2vw,26px);margin-bottom:22px;font-size:14px;min-width:0}
+.term-review h2,.term-review h3{color:#311555;margin:0 auto 0 0}
+.term-review h2{font-size:21px}
+.term-review h3,.term-review details{margin-top:22px}
+.term-review p,.term-review small{display:block;color:#586780;margin:8px 0 12px;line-height:1.5}
+.term-review [role=alert]{background:#fff1ee;color:#98291e;padding:12px}
+.term-review [role=status]{background:#ecfdf3;color:#14532d;padding:12px}
+.ter-actions,.ter-grid{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:12px 0}
+.ter-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr));align-items:stretch;margin:18px 0}
+.ter-grid>div,.term-review fieldset{background:#f7f8fc;border:1px solid #e2e7ef;border-radius:10px;padding:14px;min-width:0}
+.ter-grid>div{display:flex;flex-direction:column;align-items:flex-start}
+.ter-grid button{margin-top:auto}
+.ter-count{font-size:23px;color:#51277d;margin-top:5px}
+.term-review label{display:block;font-size:13px;font-weight:600;margin:6px 0}
+.term-review input:not([type=checkbox],[type=radio]),.term-review select,.term-review textarea{display:block;padding:10px;border-radius:7px;border:1px solid #bcc7d7;width:100%;background:white;font:inherit;font-weight:400;color:#152445;margin-top:5px}
+.term-review input:is([type=checkbox],[type=radio]){width:16px;height:16px;vertical-align:middle;accent-color:#562581}
+.term-review button{padding:9px 13px;background:white;border:1px solid #c9b6de;border-radius:8px;color:#4a1d6e;font-weight:700;cursor:pointer}
+.term-review button.primary,.term-review button:hover:enabled{background:#4a1d6e;color:white}
+.term-review button:disabled{opacity:.5;cursor:not-allowed}
+.ter-badge{display:inline-block;padding:5px 9px;border-radius:14px;font-weight:600;background:#ffefc6;color:#804908}
+.ter-badge.verified{background:#d9fae5;color:#14623c}
+.ter-badge.conflict{background:#ffe6e9;color:#962636}
+.ter-badge.missing{background:#e9edf6;color:#405071}
+.term-review dialog{margin:auto;width:min(560px,94vw);max-height:90vh;border:none;border-radius:14px;padding:24px;color:inherit}
+.term-review dialog::backdrop{background:#101a3266}
+.term-review ul{max-height:160px;overflow:auto;padding:10px 20px}
+.term-review summary{cursor:pointer;font-weight:600}
