@@ -100,3 +100,61 @@ export async function loadClassTerminalReports({ api, scope, students, settings 
   if (sources.every(r=>r.status==='rejected')) throw new Error('The server could not load approved results or score sheets.');
   return { reports:terminalReportsFromRecords({records:sources.flatMap(r=>r.status==='fulfilled'?r.value:[]),students,scope:filter,settings}), source:'approved_records' };
 }
+
+// Only approved report rows from the same period and section contribute.
+const validMark = value => {
+  const n = number(value);
+  return n !== null && n >= 0 && n <= 100 ? n : null;
+};
+const savedAverage = row => validMark(row.subject_average ?? row.class_average ?? row.subject_average_score);
+function groupFor(report, scope) {
+  const cls = reportClass(report.class_level || scope.class_level);
+  const section = text(report.sub_class || report.class_section || cls.section || scope.sub_class);
+  return {
+    class_level: cls.level,
+    sub_class: canonicalSchoolClass(/^[a-z]$/i.test(section) ? cls.level + section : section)
+  };
+}
+
+export function withSubjectAverages(reports, scope, cohort = reports) {
+  const groups = new Map();
+  function groupKey(report, row) {
+    const {class_level, sub_class} = groupFor(report, scope);
+    return JSON.stringify([report.academic_year || scope.academic_year, termKey(report.term || scope.term),
+      key(class_level), key(sub_class), text(row.subject).toLowerCase().replace(/\s+/g, ' ')]);
+  }
+  for (const report of cohort) {
+    if (!report?.student_id || !Array.isArray(report.rows)) continue;
+    for (const row of report.rows) {
+      const total = validMark(row?.total);
+      if (!row?.subject || total === null || (row.status && !/^(approved|published)$/i.test(row.status))) continue;
+      const id = groupKey(report, row);
+      if (!groups.has(id)) groups.set(id, new Map());
+      groups.get(id).set(report.student_id, total);
+    }
+  }
+  const means = new Map();
+  for (const [id, scores] of groups) {
+    const sum = [...scores.values()].reduce((a,b) => a + Math.round(b * 100), 0);
+    means.set(id, Math.round(sum / scores.size) / 100);
+  }
+  return reports.map(report => ({...report, rows:report.rows.map(row => {
+    const id = groupKey(report, row);
+    const average = savedAverage(row) ?? (groups.get(id)?.has(report.student_id) ? means.get(id) : null);
+    return {...row, subject_average:average};
+  })}));
+}
+
+export async function individualSubjectAverages(api, reports, scope) {
+  if (!reports.some(report => report.rows.some(row => savedAverage(row) === null))) {
+    return withSubjectAverages(reports, scope, []);
+  }
+  const group = groupFor(reports[0], scope);
+  const response = await api.getAssessmentReport({
+    academic_year:scope.academic_year, term:scope.term, ...group,
+    subject:scope.subject, report_type:'class'
+  });
+  const data = response.data || response;
+  if (!Array.isArray(data.reports) || data.complete === false) throw new Error('Incomplete class report.');
+  return withSubjectAverages(reports, {...scope,...group}, data.reports);
+}

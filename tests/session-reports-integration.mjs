@@ -34,6 +34,10 @@ await ctx.route('**/*',async route=>{
       if(path.endsWith('/academic/catalog/classes'))json=[{name:scope.class_level}];
       if(path.endsWith('/students'))json={students:[{id,full_name:'Sample Learner',student_code:'DEMO-8',status:'Active',is_active:true,...scope}],total:1};
       if(path.endsWith('/academic/assessment-reports')){
+        if (url.searchParams.get('report_type')==='class') {
+          assert.ok(!url.searchParams.has('student_id'));
+          return route.fulfill({json:{reports:[]}});
+        }
         previews++;
         for(const [key,value] of Object.entries({...scope,report_type:'individual',student_id:id}))assert.ok(url.searchParams.get(key)===value,key);
         status=mode;

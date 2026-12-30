@@ -33,9 +33,11 @@ try {
   assert.equal(await sheets.count(), 2);
   async function checkSheet(sheet) {
     const text = await sheet.textContent();
-    for (const value of ['OFFICIAL STUDENT END OF TERM REPORT','Kindergarten 2A','92%', '2027-01-12','SUB-0',reports[0].teacher_comment,reports[0].head_comment]) assert.ok(text.includes(value), value);
+    for (const value of ['OFFICIAL STUDENT END OF TERM REPORT','Kindergarten 2A','92%', '2027-01-12',reports[0].teacher_comment,reports[0].head_comment]) assert.ok(text.includes(value), value);
     assert.deepEqual(await sheet.locator('.terminal-sheet-stats dd').allTextContents(), ['5','368','82','40','73.6','3 – Approaching Proficient']);
-    assert.equal(await sheet.locator('tbody tr').first().locator('td').nth(2).innerText(), '0');
+    assert.doesNotMatch(text,/Subject code|SUB-0/);
+    assert.equal(await sheet.locator('tbody tr').first().locator('td').nth(1).innerText(), '0');
+    assert.equal(await sheet.locator('tbody tr').first().locator('td').nth(3).innerText(), '40');
     assert.deepEqual(await sheet.locator('.class-report-bar b').allTextContents(), ['40','82','82','82','82']);
   }
   await checkSheet(first);

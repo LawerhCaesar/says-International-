@@ -72,13 +72,13 @@
   text-transform: none;
   letter-spacing: normal;
 }
-.terminal-sheet-marks thead th:first-child { width: 13%; }
-.terminal-sheet-marks thead th:nth-child(2) { width: 21%; }
+.terminal-sheet-marks thead th:first-child { width: 21%; }
+.terminal-sheet-marks thead th:nth-child(5) { width: 14%; }
 .terminal-sheet-marks thead th:nth-child(6) { width: 10%; }
 .terminal-sheet-marks thead th:last-child { width: 20%; }
-.terminal-sheet-marks tr > :is(:first-child,:nth-child(2),:last-child) { text-align: left; padding-inline: 12px; }
+.terminal-sheet-marks tr > :is(:first-child,:last-child) { text-align: left; padding-inline: 12px; }
 .terminal-sheet-marks tbody tr:nth-child(even) { background: #f6f9fb; }
-.terminal-sheet-marks tbody td:nth-child(5) { color: #06624e; font-weight: 700; background: #ecf8f3; }
+.terminal-sheet-marks tbody td:nth-child(4) { color: #06624e; font-weight: 700; background: #ecf8f3; }
 .terminal-sheet-stats {
   margin-bottom: 16px;
   grid-template-columns: repeat(5, 1fr) 1.8fr;

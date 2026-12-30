@@ -11,7 +11,7 @@ import { usePortalData } from '../../data/PortalStore';
 import SchoolPrintHeader from '../School/SchoolPrintHeader';
 import './ClassTeacherReports.css';
 import { validateTerminalReports } from '../../lib/terminalReports';
-import { loadClassTerminalReports, reportClass, terminalSummary } from '../../lib/terminalReportRecords';
+import { loadClassTerminalReports, reportClass, terminalSummary, withSubjectAverages } from '../../lib/terminalReportRecords';
 
 const shown = value => value === null || value === undefined || value === '' ? '—' : value;
 
@@ -31,8 +31,8 @@ function ReportPaper({ report, scope }) {
     </div>
     <table><thead><tr>{['No. of subjects','Total score','Highest score','Lowest score','Average score','Grade'].map(x=><th key={x}>{x}</th>)}</tr></thead>
       <tbody><tr>{['subject_count','total_score','highest_score','lowest_score','average_score','grade'].map(x=><td key={x}>{x === 'grade' ? overallGrade(summary) : shown(summary[x])}</td>)}</tr></tbody></table>
-    <table><thead><tr>{['Subject code','Subject','Class score','Exam score','Total / 100','Grade','Comments'].map(x=><th key={x}>{x}</th>)}</tr></thead>
-      <tbody>{report.rows.map((row,i)=><tr key={row.subject_code || `${row.subject}-${i}`}><td>{shown(row.subject_code)}</td><td>{shown(row.subject)}</td><td>{shown(row.class_score)}</td><td>{shown(row.exam_score)}</td><td>{shown(row.total)}</td><td>{displayGrade(row.grade, row.total, row.letter_grade)}</td><td>{shown(row.remark)}</td></tr>)}</tbody></table>
+    <table><thead><tr>{['Subject','Class score','Exam score','Total / 100','Subject average','Grade','Comments'].map(x=><th key={x}>{x}</th>)}</tr></thead>
+      <tbody>{report.rows.map((row,i)=><tr key={row.subject_code || `${row.subject}-${i}`}><td>{shown(row.subject)}</td><td>{shown(row.class_score)}</td><td>{shown(row.exam_score)}</td><td>{shown(row.total)}</td><td>{shown(row.subject_average)}</td><td>{displayGrade(row.grade, row.total, row.letter_grade)}</td><td>{shown(row.remark)}</td></tr>)}</tbody></table>
     {!report.rows.length && <p>No approved subject scores for this period.</p>}
     <div className="class-report-comments"><section><b>Class teacher's remarks</b><p>{shown(report.teacher_comment)}</p></section><section><b>Headteacher's remarks</b><p>{shown(report.head_comment)}</p></section></div>
     <SubjectPerformance rows={report.rows} />
@@ -72,7 +72,7 @@ export default function ClassTeacherReports({ classes = [], students = [] }) {
       try {
         saved = await loadReportAttendance(saved, students, scope);
       } catch(failure) {setAttendanceError(`Report loaded, but attendance is unavailable: ${failure.message}`);}
-      setReports(saved);
+      setReports(withSubjectAverages(saved, scope, (response.data || response).complete === false ? [] : saved));
     } catch(err) {setError(err.message || 'Reports could not be loaded.');}
     finally {lock.current=false;setBusy(false);}
   };
